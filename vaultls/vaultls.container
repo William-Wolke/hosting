@@ -1,0 +1,26 @@
+[Unit]
+Description=VaulTLS certificate management
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/etc/vaultls
+
+[Container]
+ContainerName=vaultls
+Image=ghcr.io/7ritn/vaultls:latest
+AutoUpdate=registry
+
+Network=proxy-net.network
+PodmanArgs=--network-alias=vaultls
+
+Volume=vaultls-data.volume:/app/data
+EnvironmentFile=/etc/vaultls/.vaultls.env
+
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
