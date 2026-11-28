@@ -32,7 +32,7 @@ if systemctl --user is-active --quiet gluetun.service &&
         https://am.i.mullvad.net/connected 2>/dev/null) &&
     grep -Fq "You are connected to Mullvad" <<<"$probe_output"; then
     status=up
-    message="Mullvad egress verified"
+    message="OK"
     if ! publish_status; then
         push_failed=1
     fi
