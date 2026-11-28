@@ -5,7 +5,7 @@ Description=Prowlarr using the Gluetun network namespace
 ContainerName=prowlarr
 Image=lscr.io/linuxserver/prowlarr:version-2.3.5.5327
 Network=gluetun.container
-UserNS=keep-id
+UserNS=container:gluetun_mullvad
 Environment=PUID=1000
 Environment=PGID=1000
 Environment=TZ=CET

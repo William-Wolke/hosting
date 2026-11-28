@@ -362,7 +362,7 @@ gluetun-qb-up:
 		rm -f /tmp/gluetun.container /tmp/qbittorrent.container \
 			/tmp/prowlarr.container /tmp/flaresolverr.container && \
 		systemctl --user daemon-reload && \
-		systemctl --user enable --now gluetun.service qbittorrent.service \
+		systemctl --user restart gluetun.service qbittorrent.service \
 			prowlarr.service flaresolverr.service'
 
 gluetun-qb-down:

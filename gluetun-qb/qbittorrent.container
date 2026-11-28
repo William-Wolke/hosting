@@ -5,7 +5,7 @@ Description=qBittorrent using the Gluetun network namespace
 ContainerName=qbittorrent
 Image=docker.io/linuxserver/qbittorrent:5.1.4
 Network=gluetun.container
-UserNS=keep-id
+UserNS=container:gluetun_mullvad
 Environment=PUID=1000
 Environment=PGID=1000
 Environment=TZ=Europe/Stockholm
