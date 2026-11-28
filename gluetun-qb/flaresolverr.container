@@ -1,0 +1,22 @@
+[Unit]
+Description=FlareSolverr using the Gluetun network namespace
+
+[Container]
+ContainerName=flaresolverr
+Image=ghcr.io/flaresolverr/flaresolverr:v3.4.6
+Network=gluetun.container
+Environment=LOG_LEVEL=info
+Environment=LOG_HTML=false
+Environment=CAPTCHA_SOLVER=none
+Environment=TZ=Europe/Stockholm
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=default.target

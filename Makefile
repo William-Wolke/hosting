@@ -1,6 +1,7 @@
 # Docker Swarm Hosting Infrastructure
 # ====================================
-# All commands use the 'envy' docker context to deploy to the remote server.
+# Most commands use the 'envy' Docker context or deploy rootful Quadlets to the remote server.
+# gluetun-qb is managed as a rootless Podman Quadlet stack.
 #
 # Initial Setup (run once):
 #   1. Configure docker context: docker context create envy --docker "host=ssh://user@host"
@@ -27,7 +28,8 @@ DOCKER := docker --context envy
         check-secrets create-secrets create-configs update-configs \
         check-volumes inspect-volumes backup-volumes migrate-volumes \
         mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden \
-        gluetun-qb gluetun-qb-up gluetun-qb-down copyparty technitium \
+        gluetun-qb gluetun-qb-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
+        gluetun-qb-compose-up gluetun-qb-compose-down copyparty technitium \
         tasks crafty tech coredns authentik homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
@@ -70,7 +72,11 @@ help:
 	@echo "  redbot           Discord bot"
 	@echo "  vaultwarden      Password manager"
 	@echo "  wg-easy          WireGuard VPN management UI"
-	@echo "  gluetun-qb       VPN + qBittorrent + Prowlarr (docker-compose, not swarm)"
+	@echo "  gluetun-qb       Deploy rootless Gluetun + qBittorrent/Prowlarr/FlareSolverr Quadlets"
+	@echo "  gluetun-qb-env   Upload gluetun-qb/.env for the rootless user service"
+	@echo "  gluetun-qb-down  Stop the rootless Gluetun Quadlet stack"
+	@echo "  gluetun-qb-status Show rootless Gluetun Quadlet status"
+	@echo "  gluetun-qb-compose-up/down  Start or stop the legacy Compose stack (rollback)"
 	@echo "  duckdns          Dynamic DNS updater"
 	@echo "  copyparty        File sharing"
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
@@ -94,8 +100,7 @@ help:
 	@echo "  music-assistant        Deploy Music Assistant Quadlet units"
 	@echo "  music-assistant-status Show Music Assistant service status"
 	@echo ""
-	@echo "Note: gluetun-qb uses docker-compose instead of swarm due to"
-	@echo "      network_mode:container dependency (not supported in swarm)"
+	@echo "Note: gluetun-qb uses rootless Podman Quadlets to share Gluetun's network namespace."
 
 # =============================================================================
 # Swarm Setup (run once during initial setup)
@@ -145,7 +150,7 @@ create-networks:
 	@$(DOCKER) network ls --filter driver=overlay
 
 # Stop all docker-compose services before migrating to swarm
-# Does NOT stop gluetun-qb (stays on compose)
+# Does NOT stop gluetun-qb (managed separately as rootless Quadlets)
 stop-compose:
 	@echo "Stopping all compose services..."
 	@echo "(This may show warnings for services not running - that's OK)"
@@ -165,7 +170,7 @@ stop-compose:
 	-$(DOCKER) compose -f ./duckdns/compose.yml down
 	@echo ""
 	@echo "All compose services stopped."
-	@echo "Note: gluetun-qb was NOT stopped (stays on docker-compose)"
+	@echo "Note: gluetun-qb was NOT stopped (managed separately as rootless Quadlets)"
 
 # Remove old bridge networks and create overlay networks
 # Run this after stop-compose and before deploying stacks
@@ -341,14 +346,54 @@ crafty:
 # Services - Docker Compose (not Swarm compatible)
 # =============================================================================
 
-# VPN container with qBittorrent, Prowlarr, FlareSolverr
-# Uses network_mode:container which is not supported in Swarm mode
+# Rootless Podman Quadlets sharing Gluetun's network namespace.
 gluetun-qb: gluetun-qb-up
 
 gluetun-qb-up:
-	$(DOCKER) compose -f ./gluetun-qb/compose.yml up -d
+	scp ./gluetun-qb/gluetun.container ./gluetun-qb/qbittorrent.container \
+		./gluetun-qb/prowlarr.container ./gluetun-qb/flaresolverr.container \
+		william@192.168.0.129:/tmp/
+	ssh william@192.168.0.129 '\
+		test -s "$$HOME/.config/gluetun-qb/.env" || { echo "Missing ~/.config/gluetun-qb/.env - run make gluetun-qb-env first"; exit 1; }; \
+		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
+		install -m 0644 /tmp/gluetun.container /tmp/qbittorrent.container \
+			/tmp/prowlarr.container /tmp/flaresolverr.container \
+			"$$HOME/.config/containers/systemd/" && \
+		rm -f /tmp/gluetun.container /tmp/qbittorrent.container \
+			/tmp/prowlarr.container /tmp/flaresolverr.container && \
+		systemctl --user daemon-reload && \
+		systemctl --user enable --now gluetun.service qbittorrent.service \
+			prowlarr.service flaresolverr.service'
 
 gluetun-qb-down:
+	ssh william@192.168.0.129 '\
+		systemctl --user stop flaresolverr.service prowlarr.service \
+			qbittorrent.service gluetun.service'
+
+gluetun-qb-status:
+	ssh william@192.168.0.129 '\
+		systemctl --user status gluetun.service qbittorrent.service \
+			prowlarr.service flaresolverr.service --no-pager; \
+		podman ps --filter name=gluetun_mullvad --filter name=qbittorrent \
+			--filter name=prowlarr --filter name=flaresolverr'
+
+gluetun-qb-env:
+	@test -s ./gluetun-qb/.env || { echo "Missing gluetun-qb/.env (copy .env.example and add Mullvad WireGuard credentials)"; exit 1; }
+	@chmod 600 ./gluetun-qb/.env
+	@set -eu; \
+	host=william@192.168.0.129; \
+	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.gluetun-qb-env.XXXXXXXX"'); \
+	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
+	scp ./gluetun-qb/.env "$$host:$$stage/.env"; \
+	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
+		install -m 0600 \"$$stage/.env\" \"\$$HOME/.config/gluetun-qb/.env\""
+	@echo "Uploaded rootless Gluetun credentials to ~/.config/gluetun-qb/.env"
+
+# Legacy Compose commands are retained for explicit rollback.
+gluetun-qb-compose-up:
+	$(DOCKER) compose -f ./gluetun-qb/compose.yml up -d
+
+gluetun-qb-compose-down:
 	$(DOCKER) compose -f ./gluetun-qb/compose.yml down
 
 # =============================================================================

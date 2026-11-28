@@ -1,0 +1,38 @@
+[Unit]
+Description=Gluetun Mullvad VPN gateway
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=gluetun_mullvad
+Image=docker.io/qmcgaw/gluetun:v3.41.0
+AddCapability=NET_ADMIN
+AddDevice=/dev/net/tun
+HealthCmd=/gluetun-entrypoint healthcheck
+HealthInterval=5s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=1
+Notify=healthy
+EnvironmentFile=/home/william/.config/gluetun-qb/.env
+Environment=VPN_SERVICE_PROVIDER=mullvad
+Environment=VPN_TYPE=wireguard
+Environment=SERVER_CITIES=stockholm
+Environment=FIREWALL_INPUT_PORTS=6881,6011,9696,8191
+PublishPort=6081:6881
+PublishPort=6081:6881/udp
+PublishPort=6011:6011
+PublishPort=9696:9696
+PublishPort=8191:8191
+Volume=/home/william/Documents/hosting/gluetun-vpn/volume:/gluetun:Z
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=default.target

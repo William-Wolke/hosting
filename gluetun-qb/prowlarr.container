@@ -1,0 +1,23 @@
+[Unit]
+Description=Prowlarr using the Gluetun network namespace
+
+[Container]
+ContainerName=prowlarr
+Image=lscr.io/linuxserver/prowlarr:version-2.3.5.5327
+Network=gluetun.container
+UserNS=keep-id
+Environment=PUID=1000
+Environment=PGID=1000
+Environment=TZ=CET
+Volume=/home/william/Documents/hosting/prowlarr/data:/config:Z
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=default.target
