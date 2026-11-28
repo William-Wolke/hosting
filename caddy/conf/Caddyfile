@@ -107,7 +107,7 @@ vaultwarden.{$CADDY_DOMAIN} {
 
 prowlarr.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy gluetun_mullvad:9696
+	import private_proxy 192.168.0.129:9696
 }
 
 search.{$CADDY_DOMAIN} {

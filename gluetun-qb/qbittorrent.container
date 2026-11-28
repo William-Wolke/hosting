@@ -1,0 +1,26 @@
+[Unit]
+Description=qBittorrent using the Gluetun network namespace
+
+[Container]
+ContainerName=qbittorrent
+Image=docker.io/linuxserver/qbittorrent:5.1.4
+Network=gluetun.container
+UserNS=keep-id
+Environment=PUID=1000
+Environment=PGID=1000
+Environment=TZ=Europe/Stockholm
+Environment=WEBUI_PORT=6011
+Environment=DOCKER_MODS=ghcr.io/vuetorrent/vuetorrent-lsio-mod:latest
+Volume=/home/william/Documents/hosting/qbittorent/config:/config:Z
+Volume=/media/sambashare:/downloads
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=default.target

@@ -10,7 +10,7 @@ Personal self-hosted services running on Docker Swarm.
 - Rolling updates and health-check-based deployments
 - Single-node setup today, easy to scale later if needed
 
-**Exception:** `gluetun-qb` runs as Docker Compose because Swarm doesn't support `network_mode: container:...` which is required to route torrent traffic through the VPN container.
+**Exception:** `gluetun-qb` runs as rootless Podman Quadlets. qBittorrent, Prowlarr, and FlareSolverr share Gluetun's network namespace, so their network traffic uses the Mullvad tunnel.
 
 ## Services
 
@@ -51,10 +51,10 @@ Internet
 │  authentik, uptime-kuma, etc.   │
 └─────────────────────────────────┘
      │
-     │ proxy-net
+     │ host-published Prowlarr port
      ▼
 ┌─────────────────────────────────┐
-│  gluetun (Compose)              │
+│  gluetun (rootless Quadlet)     │
 │  └─► qbittorrent, prowlarr      │──► Mullvad VPN
 │      flaresolverr               │
 └─────────────────────────────────┘
@@ -73,8 +73,23 @@ make swarm-status
 make check-secrets
 make create-secrets
 
-# gluetun-qb (docker-compose)
+# Prepare gluetun-qb/.env from .env.example with Mullvad WireGuard values
+make gluetun-qb-env
+
+# Stop the legacy Compose stack during cutover, then deploy rootless Quadlets
+make gluetun-qb-compose-down
 make gluetun-qb
+# Apply the Prowlarr reverse-proxy upstream change
+make caddy
+make gluetun-qb-status
+
+# Stop the rootless stack; use this before restoring legacy Compose
+make gluetun-qb-down
+# make gluetun-qb-compose-up
 ```
+
+The deployment uses the `william` user's systemd manager and requires user lingering. Gluetun credentials are installed at `~/.config/gluetun-qb/.env` with mode `0600`; keep the local `gluetun-qb/.env` out of version control. The Quadlet units preserve the existing bind mounts and published ports. Gluetun allows the published application ports through its default interface while retaining its VPN routing and kill-switch. Prowlarr is routed through `192.168.0.129:9696` because rootless Podman cannot join Caddy's rootful `proxy-net`; keep the host firewall and exposed ports consistent with the existing access policy.
+
+Back up the existing application data before cutover. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration.
 
 See `make help` for all commands.
