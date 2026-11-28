@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Gluetun VPN egress and report to Uptime Kuma
+
+[Service]
+Type=oneshot
+EnvironmentFile=/home/william/.config/gluetun-qb/.uptime-kuma-push.env
+ExecStart=/usr/bin/bash /home/william/.local/libexec/gluetun-qb-vpn-monitor.sh
+TimeoutStartSec=2min
+UMask=0077

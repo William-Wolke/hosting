@@ -1,5 +1,8 @@
 [Unit]
 Description=FlareSolverr using the Gluetun network namespace
+BindsTo=gluetun.service
+After=gluetun.service
+PartOf=gluetun.service
 
 [Container]
 ContainerName=flaresolverr

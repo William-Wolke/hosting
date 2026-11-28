@@ -28,7 +28,7 @@ DOCKER := docker --context envy
         check-secrets create-secrets create-configs update-configs \
         check-volumes inspect-volumes backup-volumes migrate-volumes \
         mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden \
-        gluetun-qb gluetun-qb-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
+        gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
         gluetun-qb-compose-up gluetun-qb-compose-down copyparty technitium \
         tasks crafty tech coredns authentik homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
@@ -74,6 +74,7 @@ help:
 	@echo "  wg-easy          WireGuard VPN management UI"
 	@echo "  gluetun-qb       Deploy rootless Gluetun + qBittorrent/Prowlarr/FlareSolverr Quadlets"
 	@echo "  gluetun-qb-env   Upload gluetun-qb/.env for the rootless user service"
+	@echo "  gluetun-qb-monitor-env Upload Uptime Kuma Push URL for rootless VPN monitoring"
 	@echo "  gluetun-qb-down  Stop the rootless Gluetun Quadlet stack"
 	@echo "  gluetun-qb-status Show rootless Gluetun Quadlet status"
 	@echo "  gluetun-qb-compose-up/down  Start or stop the legacy Compose stack (rollback)"
@@ -352,26 +353,44 @@ gluetun-qb: gluetun-qb-up
 gluetun-qb-up:
 	scp ./gluetun-qb/gluetun.container ./gluetun-qb/qbittorrent.container \
 		./gluetun-qb/prowlarr.container ./gluetun-qb/flaresolverr.container \
+		./gluetun-qb/gluetun-qb-vpn-monitor.sh \
+		./gluetun-qb/gluetun-qb-vpn-monitor.service \
+		./gluetun-qb/gluetun-qb-vpn-monitor.timer \
 		william@192.168.0.129:/tmp/
 	ssh william@192.168.0.129 '\
 		test -s "$$HOME/.config/gluetun-qb/.env" || { echo "Missing ~/.config/gluetun-qb/.env - run make gluetun-qb-env first"; exit 1; }; \
-		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
+		test -s "$$HOME/.config/gluetun-qb/.uptime-kuma-push.env" || { echo "Missing ~/.config/gluetun-qb/.uptime-kuma-push.env - run make gluetun-qb-monitor-env first"; exit 1; }; \
+		install -d -m 0700 "$$HOME/.config/containers/systemd" \
+			"$$HOME/.config/systemd/user" "$$HOME/.local/libexec" && \
 		install -m 0644 /tmp/gluetun.container /tmp/qbittorrent.container \
 			/tmp/prowlarr.container /tmp/flaresolverr.container \
 			"$$HOME/.config/containers/systemd/" && \
+		install -m 0644 /tmp/gluetun-qb-vpn-monitor.service \
+			/tmp/gluetun-qb-vpn-monitor.timer "$$HOME/.config/systemd/user/" && \
+		install -m 0755 /tmp/gluetun-qb-vpn-monitor.sh \
+			"$$HOME/.local/libexec/gluetun-qb-vpn-monitor.sh" && \
 		rm -f /tmp/gluetun.container /tmp/qbittorrent.container \
-			/tmp/prowlarr.container /tmp/flaresolverr.container && \
+			/tmp/prowlarr.container /tmp/flaresolverr.container \
+			/tmp/gluetun-qb-vpn-monitor.sh /tmp/gluetun-qb-vpn-monitor.service \
+			/tmp/gluetun-qb-vpn-monitor.timer && \
+		podman pull docker.io/curlimages/curl:latest && \
 		systemctl --user daemon-reload && \
 		systemctl --user restart gluetun.service qbittorrent.service \
-			prowlarr.service flaresolverr.service'
+			prowlarr.service flaresolverr.service && \
+		systemctl --user enable --now gluetun-qb-vpn-monitor.timer'
 
 gluetun-qb-down:
 	ssh william@192.168.0.129 '\
+		if systemctl --user cat gluetun-qb-vpn-monitor.timer >/dev/null 2>&1; then \
+			systemctl --user disable --now gluetun-qb-vpn-monitor.timer; \
+		fi && \
 		systemctl --user stop flaresolverr.service prowlarr.service \
 			qbittorrent.service gluetun.service'
 
 gluetun-qb-status:
 	ssh william@192.168.0.129 '\
+		systemctl --user status gluetun-qb-vpn-monitor.timer --no-pager; \
+		systemctl --user status gluetun-qb-vpn-monitor.service --no-pager; \
 		systemctl --user status gluetun.service qbittorrent.service \
 			prowlarr.service flaresolverr.service --no-pager; \
 		podman ps --filter name=gluetun_mullvad --filter name=qbittorrent \
@@ -388,6 +407,18 @@ gluetun-qb-env:
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
 		install -m 0600 \"$$stage/.env\" \"\$$HOME/.config/gluetun-qb/.env\""
 	@echo "Uploaded rootless Gluetun credentials to ~/.config/gluetun-qb/.env"
+
+gluetun-qb-monitor-env:
+	@test -s ./gluetun-qb/.uptime-kuma-push.env || { echo "Missing gluetun-qb/.uptime-kuma-push.env (copy .uptime-kuma-push.env.example and add the Push monitor URL)"; exit 1; }
+	@chmod 600 ./gluetun-qb/.uptime-kuma-push.env
+	@set -eu; \
+	host=william@192.168.0.129; \
+	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.gluetun-qb-monitor-env.XXXXXXXX"'); \
+	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
+	scp ./gluetun-qb/.uptime-kuma-push.env "$$host:$$stage/.uptime-kuma-push.env"; \
+	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
+		install -m 0600 \"$$stage/.uptime-kuma-push.env\" \"\$$HOME/.config/gluetun-qb/.uptime-kuma-push.env\""
+	@echo "Uploaded Uptime Kuma Push URL to ~/.config/gluetun-qb/.uptime-kuma-push.env"
 
 # Legacy Compose commands are retained for explicit rollback.
 gluetun-qb-compose-up:

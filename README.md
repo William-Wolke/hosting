@@ -76,6 +76,11 @@ make create-secrets
 # Prepare gluetun-qb/.env from .env.example with Mullvad WireGuard values
 make gluetun-qb-env
 
+# Create a Uptime Kuma Push monitor, save its local URL in the example file,
+# then install the Push URL securely on the rootless host
+cp gluetun-qb/.uptime-kuma-push.env.example gluetun-qb/.uptime-kuma-push.env
+make gluetun-qb-monitor-env
+
 # Stop the legacy Compose stack during cutover, then deploy rootless Quadlets
 make gluetun-qb-compose-down
 make gluetun-qb
@@ -89,6 +94,14 @@ make gluetun-qb-down
 ```
 
 The deployment uses the `william` user's systemd manager and requires user lingering. Gluetun credentials are installed at `~/.config/gluetun-qb/.env` with mode `0600`; keep the local `gluetun-qb/.env` out of version control. The Quadlet units preserve the existing bind mounts and published ports. Gluetun allows the published application ports through its default interface while retaining its VPN routing and kill-switch. Prowlarr is routed through `192.168.0.129:9696` because rootless Podman cannot join Caddy's rootful `proxy-net`; keep the host firewall and exposed ports consistent with the existing access policy.
+
+## Gluetun and application monitoring
+
+Create a **Push** monitor in Uptime Kuma named `Gluetun Mullvad egress`, with a two-minute heartbeat interval and notifications enabled. The rootless timer checks once a minute, so the extra minute is a timeout margin if a check runs late or fails to execute. Copy the monitor token into `gluetun-qb/.uptime-kuma-push.env` using the local URL form `http://127.0.0.1:3001/api/push/<token>`; this reaches Kuma through its host-loopback binding without exposing the token to the LAN. Keep that file private and run `make gluetun-qb-monitor-env` to install it with mode `0600`.
+
+The rootless user timer runs a Mullvad health/egress check every minute and reports its result to that Push monitor. If Gluetun is unhealthy or the Mullvad egress response cannot be verified, the timer stops qBittorrent, Prowlarr, and FlareSolverr. A later successful check starts them again. The apps also bind their systemd lifecycle to Gluetun, while Gluetun's own firewall remains the immediate network kill switch between checks. `make gluetun-qb-status` shows the timer, last monitor run, and container units; use `journalctl --user -u gluetun-qb-vpn-monitor.service` for check details.
+
+Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://192.168.0.129:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
 
 Back up the existing application data before cutover. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration.
 
