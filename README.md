@@ -81,16 +81,15 @@ make gluetun-qb-env
 cp gluetun-qb/.uptime-kuma-push.env.example gluetun-qb/.uptime-kuma-push.env
 make gluetun-qb-monitor-env
 
-# Stop the legacy Compose stack during cutover, then deploy rootless Quadlets
-make gluetun-qb-compose-down
+# Deploy rootless Quadlets (this stops the legacy Compose stack first)
 make gluetun-qb
 # Apply the Prowlarr reverse-proxy upstream change
 make caddy
 make gluetun-qb-status
 
-# Stop the rootless stack; use this before restoring legacy Compose
+# Stop the rootless stack before manually restoring legacy Compose
 make gluetun-qb-down
-# make gluetun-qb-compose-up
+# docker --context envy compose -f ./gluetun-qb/compose.yml up -d
 ```
 
 The deployment uses the `william` user's systemd manager and requires user lingering. Gluetun credentials are installed at `~/.config/gluetun-qb/.env` with mode `0600`; keep the local `gluetun-qb/.env` out of version control. The Quadlet units preserve the existing bind mounts and published ports. Gluetun allows the published application ports through its default interface while retaining its VPN routing and kill-switch. Prowlarr is routed through `192.168.0.129:9696` because rootless Podman cannot join Caddy's rootful `proxy-net`; keep the host firewall and exposed ports consistent with the existing access policy.
@@ -103,6 +102,6 @@ The rootless user timer runs a Mullvad health/egress check every minute and repo
 
 Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://192.168.0.129:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
 
-Back up the existing application data before cutover. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration.
+Back up the existing application data before cutover. `make gluetun-qb` first stops any legacy Compose containers that share the app data, then deploys the rootless Quadlets. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
 
 See `make help` for all commands.

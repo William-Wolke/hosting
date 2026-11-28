@@ -29,7 +29,7 @@ DOCKER := docker --context envy
         check-volumes inspect-volumes backup-volumes migrate-volumes \
         mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden \
         gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
-        gluetun-qb-compose-up gluetun-qb-compose-down copyparty technitium \
+        copyparty technitium \
         tasks crafty tech coredns authentik homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
@@ -72,12 +72,11 @@ help:
 	@echo "  redbot           Discord bot"
 	@echo "  vaultwarden      Password manager"
 	@echo "  wg-easy          WireGuard VPN management UI"
-	@echo "  gluetun-qb       Deploy rootless Gluetun + qBittorrent/Prowlarr/FlareSolverr Quadlets"
-	@echo "  gluetun-qb-env   Upload gluetun-qb/.env for the rootless user service"
-	@echo "  gluetun-qb-monitor-env Upload Uptime Kuma Push URL for rootless VPN monitoring"
-	@echo "  gluetun-qb-down  Stop the rootless Gluetun Quadlet stack"
-	@echo "  gluetun-qb-status Show rootless Gluetun Quadlet status"
-	@echo "  gluetun-qb-compose-up/down  Start or stop the legacy Compose stack (rollback)"
+	@echo "  gluetun-qb                Stop legacy Compose containers and deploy rootless Quadlets"
+	@echo "  gluetun-qb-env            Upload Gluetun credentials for the rootless user service"
+	@echo "  gluetun-qb-monitor-env    Upload the Uptime Kuma Push URL for VPN monitoring"
+	@echo "  gluetun-qb-down           Stop the rootless Gluetun Quadlet stack"
+	@echo "  gluetun-qb-status         Show rootless Gluetun Quadlet and monitor status"
 	@echo "  duckdns          Dynamic DNS updater"
 	@echo "  copyparty        File sharing"
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
@@ -351,6 +350,7 @@ crafty:
 gluetun-qb: gluetun-qb-up
 
 gluetun-qb-up:
+	$(DOCKER) compose -f ./gluetun-qb/compose.yml down
 	scp ./gluetun-qb/gluetun.container ./gluetun-qb/qbittorrent.container \
 		./gluetun-qb/prowlarr.container ./gluetun-qb/flaresolverr.container \
 		./gluetun-qb/gluetun-qb-vpn-monitor.sh \
@@ -419,13 +419,6 @@ gluetun-qb-monitor-env:
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
 		install -m 0600 \"$$stage/.uptime-kuma-push.env\" \"\$$HOME/.config/gluetun-qb/.uptime-kuma-push.env\""
 	@echo "Uploaded Uptime Kuma Push URL to ~/.config/gluetun-qb/.uptime-kuma-push.env"
-
-# Legacy Compose commands are retained for explicit rollback.
-gluetun-qb-compose-up:
-	$(DOCKER) compose -f ./gluetun-qb/compose.yml up -d
-
-gluetun-qb-compose-down:
-	$(DOCKER) compose -f ./gluetun-qb/compose.yml down
 
 # =============================================================================
 # Backup Management
