@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically check Gluetun VPN egress
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=gluetun-qb-vpn-monitor.service
+
+[Install]
+WantedBy=timers.target
