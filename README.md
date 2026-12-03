@@ -1,6 +1,6 @@
 # Self-Hosted Infrastructure
 
-Personal self-hosted services running on Docker Swarm.
+Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ Personal self-hosted services running on Docker Swarm.
 - Rolling updates and health-check-based deployments
 - Single-node setup today, easy to scale later if needed
 
-**Exception:** `gluetun-qb` runs as Docker Compose because Swarm doesn't support `network_mode: container:...` which is required to route torrent traffic through the VPN container.
+**Exceptions:** Vaultwarden runs as rootless Podman Quadlet. `gluetun-qb` runs as Docker Compose because Swarm doesn't support `network_mode: container:...`, which is required to route torrent traffic through the VPN container.
 
 ## Services
 
@@ -76,5 +76,8 @@ make create-secrets
 # gluetun-qb (docker-compose)
 make gluetun-qb
 ```
+
+Vaultwarden runs as the `william` user using rootless Podman Quadlet. Its migration,
+backup, and restore commands are documented in [`vaultwarden/README.md`](vaultwarden/README.md).
 
 See `make help` for all commands.

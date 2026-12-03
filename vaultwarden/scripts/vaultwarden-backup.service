@@ -1,14 +1,6 @@
 [Unit]
-Description=Vaultwarden Backup Service
-After=docker.service
-RequiresMountsFor=/mnt/storage-box-1
+Description=Vaultwarden rootless Podman backup
 
 [Service]
 Type=oneshot
-Environment=DOCKER_CONTEXT=local
-ExecStart=/opt/vaultwarden-backup/backup.sh /mnt/storage-box-1/backups/vaultwarden
-User=william
-Group=william
-
-[Install]
-WantedBy=multi-user.target
+ExecStart=%h/.local/bin/vaultwarden-backup.sh /mnt/storage-box-1/backups/vaultwarden

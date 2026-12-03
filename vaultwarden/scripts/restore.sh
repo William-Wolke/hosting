@@ -1,119 +1,118 @@
 #!/bin/bash
-# Vaultwarden Restore Script
-# Restores a backup created by backup.sh
-#
-# Usage: ./restore.sh <backup_archive.tar.gz>
+set -Eeuo pipefail
+umask 077
 
-set -euo pipefail
+VOLUME_NAME="vaultwarden-data"
+SERVICE_NAME="vaultwarden.service"
 
-# Configuration
-DOCKER_CONTEXT="${DOCKER_CONTEXT:-local}"
-SERVICE_NAME="vaultwarden_vaultwarden"
-DOCKER_CMD="docker"
-if [ "${DOCKER_CONTEXT}" != "local" ]; then
-    DOCKER_CMD="docker --context ${DOCKER_CONTEXT}"
-fi
+error() {
+    printf 'ERROR: %s\n' "$*" >&2
+}
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-log() { echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')]${NC} $1"; }
-warn() { echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] WARNING:${NC} $1"; }
-error() { echo -e "${RED}[$(date '+%Y-%m-%d %H:%M:%S')] ERROR:${NC} $1" >&2; }
-
-if [ $# -lt 1 ]; then
+if (( $# != 1 )); then
     error "Usage: $0 <backup_archive.tar.gz>"
-    echo ""
-    echo "Available backups:"
-    ls -lht /mnt/storage-box-1/backups/vaultwarden/vaultwarden-backup-*.tar.gz 2>/dev/null | head -10 || echo "No backups found in /var/backups/vaultwarden/"
     exit 1
 fi
 
-BACKUP_ARCHIVE="$1"
-
-if [ ! -f "${BACKUP_ARCHIVE}" ]; then
-    error "Backup archive not found: ${BACKUP_ARCHIVE}"
+BACKUP_ARCHIVE=$1
+if [[ ! -f "$BACKUP_ARCHIVE" ]]; then
+    error "Backup archive not found: $BACKUP_ARCHIVE"
     exit 1
 fi
 
-# Verify checksum if available
 CHECKSUM_FILE="${BACKUP_ARCHIVE}.sha256"
-if [ -f "${CHECKSUM_FILE}" ]; then
-    log "Verifying backup checksum..."
-    if sha256sum -c "${CHECKSUM_FILE}" --quiet; then
-        log "Checksum verified successfully"
-    else
-        error "Checksum verification failed! Backup may be corrupted."
+if [[ -f "$CHECKSUM_FILE" ]]; then
+    expected=$(awk 'NR == 1 {print $1}' "$CHECKSUM_FILE")
+    actual=$(sha256sum "$BACKUP_ARCHIVE" | awk '{print $1}')
+    if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+        error "Checksum verification failed."
         exit 1
     fi
 else
-    warn "No checksum file found, skipping verification"
+    printf 'WARNING: No checksum file found; skipping checksum verification.\n' >&2
 fi
 
-# Extract backup to temp directory
 TEMP_DIR=$(mktemp -d)
-log "Extracting backup to ${TEMP_DIR}..."
-tar -xzf "${BACKUP_ARCHIVE}" -C "${TEMP_DIR}"
+PRESERVE_TEMP=false
+cleanup() {
+    if [[ "$PRESERVE_TEMP" != true ]]; then
+        rm -rf -- "$TEMP_DIR"
+    fi
+}
+trap cleanup EXIT
 
-# Find the backup subdirectory
-BACKUP_SUBDIR=$(find "${TEMP_DIR}" -maxdepth 1 -type d -name "20*" | head -1)
-if [ -z "${BACKUP_SUBDIR}" ]; then
-    error "Could not find backup data in archive"
-    rm -rf "${TEMP_DIR}"
+if ! tar -tzf "$BACKUP_ARCHIVE" >"$TEMP_DIR/archive-list"; then
+    error "Could not read backup archive."
+    exit 1
+fi
+while IFS= read -r entry; do
+    case "$entry" in
+        /*|../*|*/../*|*/..)
+            error "Unsafe path in backup archive: $entry"
+            exit 1
+            ;;
+    esac
+done <"$TEMP_DIR/archive-list"
+
+tar -xzf "$BACKUP_ARCHIVE" -C "$TEMP_DIR"
+BACKUP_SUBDIR=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -print -quit)
+if [[ -z "$BACKUP_SUBDIR" || ! -f "$BACKUP_SUBDIR/db.sqlite3" ]]; then
+    error "A timestamped Vaultwarden backup containing db.sqlite3 was not found."
     exit 1
 fi
 
-# Verify essential files exist
-if [ ! -f "${BACKUP_SUBDIR}/db.sqlite3" ]; then
-    error "Database file not found in backup"
-    rm -rf "${TEMP_DIR}"
+printf 'This will replace the contents of the rootless Podman volume %s.\n' "$VOLUME_NAME"
+read -r -p "Continue? Type 'yes' to restore: " CONFIRM
+if [[ "$CONFIRM" != yes ]]; then
+    error "Restore cancelled."
     exit 1
 fi
 
-log "Found backup from: $(basename "${BACKUP_SUBDIR}")"
+WAS_ACTIVE=false
+if systemctl --user is-active --quiet "$SERVICE_NAME"; then
+    WAS_ACTIVE=true
+fi
+systemctl --user stop "$SERVICE_NAME"
 
-# Confirm with user
-echo ""
-warn "This will REPLACE all current Vaultwarden data!"
-read -p "Are you sure you want to continue? (yes/no): " CONFIRM
-if [ "${CONFIRM}" != "yes" ]; then
-    log "Restore cancelled"
-    rm -rf "${TEMP_DIR}"
-    exit 0
+RESTORE_TAR="$TEMP_DIR/restore.tar"
+tar -C "$BACKUP_SUBDIR" -cf "$RESTORE_TAR" .
+
+ROLLBACK_TAR="$TEMP_DIR/rollback.tar"
+HAD_VOLUME=false
+if podman volume exists "$VOLUME_NAME"; then
+    HAD_VOLUME=true
+    if ! podman volume export "$VOLUME_NAME" >"$ROLLBACK_TAR"; then
+        error "Could not preserve the current volume; leaving it unchanged."
+        if [[ "$WAS_ACTIVE" == true ]]; then
+            systemctl --user start "$SERVICE_NAME"
+        fi
+        exit 1
+    fi
+    podman volume rm "$VOLUME_NAME"
 fi
 
-# Stop vaultwarden service
-log "Scaling down Vaultwarden service..."
-${DOCKER_CMD} service scale "${SERVICE_NAME}=0" --detach
+restore_volume() {
+    podman volume create "$VOLUME_NAME" >/dev/null
+    podman volume import "$VOLUME_NAME" "$1"
+}
 
-# Wait for container to stop
-sleep 5
+if ! restore_volume "$RESTORE_TAR"; then
+    error "Restore import failed; attempting to recover the previous volume."
+    podman volume rm "$VOLUME_NAME" >/dev/null 2>&1 || true
+    if [[ "$HAD_VOLUME" == true ]]; then
+        if ! restore_volume "$ROLLBACK_TAR"; then
+            PRESERVE_TEMP=true
+            error "Rollback failed. The saved previous volume is preserved at $ROLLBACK_TAR."
+            exit 1
+        fi
+    fi
+    if [[ "$WAS_ACTIVE" == true && "$HAD_VOLUME" == true ]]; then
+        systemctl --user start "$SERVICE_NAME"
+    fi
+    exit 1
+fi
 
-# Clear existing data and restore
-log "Restoring database..."
-${DOCKER_CMD} run --rm \
-    -v vaultwarden_data:/data \
-    -v "${BACKUP_SUBDIR}":/backup:ro \
-    alpine sh -c '
-        rm -f /data/db.sqlite3 /data/db.sqlite3-wal /data/db.sqlite3-shm
-        cp /backup/db.sqlite3 /data/
-        if [ -f /backup/rsa_key.pem ]; then cp /backup/rsa_key.pem /data/; fi
-        if [ -d /backup/attachments ]; then rm -rf /data/attachments; cp -r /backup/attachments /data/; fi
-        if [ -d /backup/sends ]; then rm -rf /data/sends; cp -r /backup/sends /data/; fi
-        if [ -f /backup/config.json ]; then cp /backup/config.json /data/; fi
-        chown -R root:root /data/
-        ls -la /data/
-    '
-
-# Start vaultwarden service
-log "Starting Vaultwarden service..."
-${DOCKER_CMD} service scale "${SERVICE_NAME}=1"
-
-# Cleanup
-rm -rf "${TEMP_DIR}"
-
-log "Restore completed successfully!"
-log "Please verify by logging into Vaultwarden"
+if [[ "$WAS_ACTIVE" == true ]]; then
+    systemctl --user start "$SERVICE_NAME"
+fi
+printf 'Restore completed. Verify that you can log in to Vaultwarden.\n'
