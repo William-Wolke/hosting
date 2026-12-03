@@ -3,18 +3,16 @@
 Vaultwarden runs as the `william` user through rootless Podman Quadlet. The
 container publishes port `8070` on the host for the existing Caddy proxy.
 
-## Migration
+## Deployment
 
-1. Copy `.vaultwarden.env.example` to `.vaultwarden.env`, set `DOMAIN` and
-   `ADMIN_TOKEN`, then run `make vaultwarden-env`.
-2. Run `make vaultwarden`. It creates a Docker Swarm backup, installs the
-   rootless Quadlet and user backup units, removes the Swarm stack, starts the
-   rootless service, and prompts to restore the backup. The old Docker volume
-   is not deleted.
+Copy `.vaultwarden.env.example` to `.vaultwarden.env`, set `DOMAIN` and
+`ADMIN_TOKEN`, then run `make vaultwarden-env` to install the settings for the
+`william` user. Run `make vaultwarden` to install or update the rootless
+Quadlet and user backup units, reload systemd, and restart Vaultwarden.
 
-The migration requires the existing `envy` Docker context and the user-level
-systemd manager for `william`. If cutover fails, the Make target attempts to
-redeploy the Swarm stack.
+The deployment uses the user-level systemd manager for `william` and publishes
+port `8070` for the existing Caddy proxy. User lingering keeps the service and
+backup timer available after logout and reboot.
 
 ## Backups and restores
 

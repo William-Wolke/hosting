@@ -69,8 +69,8 @@ help:
 	@echo "  caddy-reload     Reload caddy config without full restart"
 	@echo "  caddy-env        Upload remotes .env file for caddy"
 	@echo "  redbot           Discord bot"
-	@echo "  vaultwarden      Migrate Vaultwarden to rootless Podman Quadlet"
-	@echo "  vaultwarden-env  Install Vaultwarden environment secrets"
+	@echo "  vaultwarden      Deploy or update rootless Vaultwarden Quadlet"
+	@echo "  vaultwarden-env  Install Vaultwarden environment settings"
 	@echo "  vaultwarden-backup-install  Install the rootless backup timer"
 	@echo "  vaultwarden-backup  Run a backup now"
 	@echo "  vaultwarden-backup-list  List available backups"
@@ -159,7 +159,6 @@ stop-compose:
 	-$(DOCKER) compose -f ./caddy/compose.yml down
 	-$(DOCKER) compose -f ./authentik/compose.yml down
 	-$(DOCKER) compose -f ./searxng/compose.yml down
-	-$(DOCKER) compose -f ./vaultwarden/compose.yml down
 	-$(DOCKER) compose -f ./uptime-kuma/compose.yml down
 	-$(DOCKER) compose -f ./copyparty/compose.yml down
 	-$(DOCKER) compose -f ./technitium/compose.yml down
@@ -313,45 +312,18 @@ searxng:
 	$(DOCKER) stack rm searxng || true
 	$(DOCKER) stack deploy -c ./searxng/compose.yml searxng
 
-# Migrate the existing Swarm service and its data to rootless Podman.
+# Deploy or update Vaultwarden's rootless Podman Quadlet units.
 VAULTWARDEN_UNITS := vaultwarden.container vaultwarden-data.volume
 VAULTWARDEN_BACKUP_UNITS := vaultwarden-backup.service vaultwarden-backup.timer
 VAULTWARDEN_HOST := william@192.168.0.129
 VAULTWARDEN_BACKUP_DIR := /mnt/storage-box-1/backups/vaultwarden
 
 vaultwarden:
-	@set -eu; \
-	host="$(VAULTWARDEN_HOST)"; \
-	stage=$$(mktemp -d); \
-	remote_stage=""; \
-	cutover=false; \
-	cleanup() { \
-		status=$$?; \
-		if [ "$$cutover" = true ]; then \
-			ssh "$$host" 'systemctl --user stop vaultwarden.service >/dev/null 2>&1 || true; systemctl --user disable --now vaultwarden-backup.timer >/dev/null 2>&1 || true'; \
-			ssh -t "$$host" 'sudo systemctl enable --now vaultwarden-backup.timer >/dev/null 2>&1 || true'; \
-			$(DOCKER) stack deploy -c ./vaultwarden/compose.yml vaultwarden || true; \
-		fi; \
-		if [ -n "$$remote_stage" ]; then ssh "$$host" "rm -rf -- '$$remote_stage'" >/dev/null 2>&1 || true; fi; \
-		rm -rf "$$stage"; \
-		exit "$$status"; \
-	}; \
-	trap cleanup EXIT; \
-	ssh "$$host" 'test -s ~/.config/vaultwarden/vaultwarden.env || { echo "Missing ~/.config/vaultwarden/vaultwarden.env; run make vaultwarden-env first"; exit 1; }; mountpoint -q /mnt/storage-box-1 || { echo "/mnt/storage-box-1 is not mounted"; exit 1; }; mkdir -p /mnt/storage-box-1/backups/vaultwarden && test -w /mnt/storage-box-1/backups/vaultwarden || { echo "Vaultwarden backup directory is not writable by william"; exit 1; }'; \
-	remote_stage=$$(ssh "$$host" 'umask 077; mktemp -d "$$HOME/.vaultwarden-migration.XXXXXXXX"'); \
-	DOCKER_CONTEXT=envy bash ./vaultwarden/scripts/backup-docker.sh "$$stage"; \
-	archive=$$(find "$$stage" -maxdepth 1 -type f -name 'vaultwarden-backup-*.tar.gz' -print -quit); \
-	test -n "$$archive" || { echo "Docker migration backup was not created"; exit 1; }; \
-	scp "$$archive" "$$host:$$remote_stage/backup.tar.gz"; \
-	ssh "$$host" "chmod 0600 '$$remote_stage/backup.tar.gz'"; \
 	scp $(addprefix ./vaultwarden/,$(VAULTWARDEN_UNITS)) \
 		./vaultwarden/scripts/backup.sh ./vaultwarden/scripts/restore.sh \
-		$(addprefix ./vaultwarden/scripts/,$(VAULTWARDEN_BACKUP_UNITS)) \
-		"$$host:/tmp/"; \
-	ssh -t "$$host" 'set -eu; \
-		mountpoint -q /mnt/storage-box-1 || { echo "/mnt/storage-box-1 is not mounted"; exit 1; }; \
-		mkdir -p /mnt/storage-box-1/backups/vaultwarden; \
-		test -w /mnt/storage-box-1/backups/vaultwarden || { echo "Vaultwarden backup directory is not writable by william"; exit 1; }; \
+		$(addprefix ./vaultwarden/scripts/,$(VAULTWARDEN_BACKUP_UNITS)) $(VAULTWARDEN_HOST):/tmp/
+	ssh -t $(VAULTWARDEN_HOST) 'set -eu; \
+		test -s ~/.config/vaultwarden/vaultwarden.env || { echo "Missing ~/.config/vaultwarden/vaultwarden.env; run make vaultwarden-env first"; exit 1; }; \
 		install -d -m 0700 ~/.config/containers/systemd ~/.config/systemd/user ~/.local/bin; \
 		install -m 0644 /tmp/vaultwarden.container ~/.config/containers/systemd/vaultwarden.container; \
 		install -m 0644 /tmp/vaultwarden-data.volume ~/.config/containers/systemd/vaultwarden-data.volume; \
@@ -361,27 +333,10 @@ vaultwarden:
 		install -m 0644 /tmp/vaultwarden-backup.timer ~/.config/systemd/user/vaultwarden-backup.timer; \
 		sudo loginctl enable-linger william; \
 		systemctl --user daemon-reload; \
-		rm -f /tmp/vaultwarden.container /tmp/vaultwarden-data.volume /tmp/backup.sh /tmp/restore.sh /tmp/vaultwarden-backup.service /tmp/vaultwarden-backup.timer'; \
-	cutover=true; \
-	ssh -t "$$host" 'sudo systemctl disable --now vaultwarden-backup.timer vaultwarden-backup.service'; \
-	$(DOCKER) stack rm vaultwarden; \
-	for attempt in $$(seq 1 30); do \
-		if ! $(DOCKER) service inspect vaultwarden_vaultwarden >/dev/null 2>&1; then break; fi; \
-		sleep 2; \
-	done; \
-	$(DOCKER) service inspect vaultwarden_vaultwarden >/dev/null 2>&1 && { echo "Swarm service did not stop; rolling back"; exit 1; } || true; \
-	ssh -t "$$host" "set -eu; \
-		archive=/mnt/storage-box-1/backups/vaultwarden/vaultwarden-backup-migration.tar.gz; \
-		mv '$$remote_stage/backup.tar.gz' \"\$$archive\"; \
-		sha256sum \"\$$archive\" >\"\$$archive.sha256\"; \
-		systemctl --user enable vaultwarden-backup.timer; \
-		~/.local/bin/vaultwarden-restore.sh \"\$$archive\"; \
-		systemctl --user start vaultwarden.service; \
-		systemctl --user enable --now vaultwarden-backup.timer && \
-		systemctl --user status vaultwarden.service vaultwarden-backup.timer --no-pager && \
-		sudo systemctl disable vaultwarden-backup.timer && \
-		rm -f /tmp/vaultwarden.container /tmp/vaultwarden-data.volume /tmp/backup.sh /tmp/restore.sh /tmp/vaultwarden-backup.service /tmp/vaultwarden-backup.timer"; \
-	cutover=false
+		systemctl --user restart vaultwarden.service; \
+		systemctl --user enable --now vaultwarden-backup.timer; \
+		systemctl --user status vaultwarden.service vaultwarden-backup.timer --no-pager; \
+		rm -f /tmp/vaultwarden.container /tmp/vaultwarden-data.volume /tmp/backup.sh /tmp/restore.sh /tmp/vaultwarden-backup.service /tmp/vaultwarden-backup.timer'
 
 vaultwarden-env:
 	@test -s ./vaultwarden/.vaultwarden.env || { echo "Missing ./vaultwarden/.vaultwarden.env (see .vaultwarden.env.example)"; exit 1; }
