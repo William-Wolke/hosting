@@ -1,0 +1,22 @@
+[Unit]
+Description=Vaultwarden password manager
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=vaultwarden
+Image=docker.io/vaultwarden/server:1.37.5
+AutoUpdate=registry
+PublishPort=8070:80
+Volume=vaultwarden-data.volume:/data:Z
+EnvironmentFile=%h/.config/vaultwarden/vaultwarden.env
+Environment=SIGNUPS_ALLOWED=true
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

@@ -25,9 +25,6 @@ SECRETS=(
     "appsec_url"
     # CrowdSec
     "bouncer_key_caddy"
-    # Vaultwarden
-    "vaultwarden_domain"
-    "vaultwarden_admin_token"
     # WireGuard Easy
     "wg_host"
     "wg_password_hash"

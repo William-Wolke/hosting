@@ -20,7 +20,7 @@ DOCKER="docker --context envy"
 # Only services using Docker volumes (not bind mounts) are listed here
 #
 # Services using BIND MOUNTS (no migration needed):
-#   - vaultwarden, uptime-kuma, crafty, tasks, redbot, gluetun-qb
+#   - uptime-kuma, crafty, tasks, redbot, gluetun-qb
 #   - authentik media/certs/templates
 #
 VOLUME_MAPPINGS=(

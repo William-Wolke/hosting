@@ -1,6 +1,6 @@
 # Self-Hosted Infrastructure
 
-Personal self-hosted services running on Docker Swarm.
+Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ Personal self-hosted services running on Docker Swarm.
 - Rolling updates and health-check-based deployments
 - Single-node setup today, easy to scale later if needed
 
-**Exception:** `gluetun-qb` runs as rootless Podman Quadlets. qBittorrent, Prowlarr, and FlareSolverr share Gluetun's network namespace, so their network traffic uses the Mullvad tunnel.
+**Exceptions:** `gluetun-qb` runs as Docker Compose because Swarm doesn't support `network_mode: container:...`, which is required to route torrent traffic through the VPN container.
 
 ## Services
 
