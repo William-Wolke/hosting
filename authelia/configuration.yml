@@ -5,17 +5,14 @@ log:
   level: info
 
 authentication_backend:
-  file:
-    path: /config/users_database.yml
-    password:
-      algorithm: argon2
-      argon2:
-        variant: argon2id
-        iterations: 3
-        memory: 65536
-        parallelism: 4
-        key_length: 32
-        salt_length: 16
+  refresh_interval: '1m'
+  ldap:
+    implementation: lldap
+    address: 'ldap://lldap:3890'
+  password_reset:
+    disable: true
+  password_change:
+    disable: true
 
 access_control:
   default_policy: deny
@@ -23,7 +20,7 @@ access_control:
     - domain: 'auth.__CADDY_DOMAIN__'
       policy: one_factor
     - domain: 'uptime.__CADDY_DOMAIN__'
-      policy: two_factor
+      policy: one_factor
 
 session:
   cookies:

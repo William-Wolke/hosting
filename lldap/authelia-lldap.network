@@ -1,0 +1,6 @@
+[Unit]
+Description=Private network for Authelia and LLDAP
+
+[Network]
+NetworkName=authelia-lldap
+Driver=bridge

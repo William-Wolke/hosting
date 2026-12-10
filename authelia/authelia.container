@@ -12,6 +12,7 @@ EnvironmentFile=%h/.config/authelia/.authelia.env
 PublishPort=10.89.2.1:19091:9091
 Volume=%h/.config/authelia:/config:ro,Z
 Volume=authelia-data.volume:/data:Z,U
+Network=authelia-lldap.network
 LogDriver=journald
 
 [Service]
