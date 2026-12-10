@@ -22,6 +22,36 @@ access_control:
     - domain: 'uptime.__CADDY_DOMAIN__'
       policy: one_factor
 
+identity_providers:
+  oidc:
+    jwks:
+      - algorithm: 'RS256'
+        use: 'sig'
+        key: |
+          {{- fileContent "/config/oidc-private.pem" | nindent 10 }}
+    clients:
+      - client_id: 'mealie'
+        client_name: 'Mealie'
+        client_secret: '{{ fileContent "/config/mealie-client-secret.hash" | trim }}'
+        public: false
+        authorization_policy: 'one_factor'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://mealie.__CADDY_DOMAIN__/login'
+        scopes:
+          - 'openid'
+          - 'profile'
+          - 'email'
+          - 'groups'
+        response_types:
+          - 'code'
+        grant_types:
+          - 'authorization_code'
+        access_token_signed_response_alg: 'none'
+        userinfo_signed_response_alg: 'none'
+        token_endpoint_auth_method: 'client_secret_basic'
+
 session:
   cookies:
     - domain: '__CADDY_DOMAIN__'

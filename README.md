@@ -19,7 +19,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 | **Caddy** | Reverse proxy, TLS | Automatic HTTPS, simple config, built-in DuckDNS support |
 | **CrowdSec** | Security/WAF | Community-driven threat intelligence, Caddy integration |
 | **GoAccess** | Traffic analytics | Private real-time dashboard for Caddy access logs |
-| **Authelia** | Authentication | Rootless Quadlet; protects Uptime Kuma with TOTP/WebAuthn |
+| **Authelia** | Authentication | Rootless Quadlet; protects Uptime Kuma and provides OIDC for Mealie |
 | **LLDAP** | LDAP directory | Rootless Quadlet; private LDAP backend for Authelia |
 | **Vaultwarden** | Password manager | Lightweight Bitwarden-compatible server |
 | **WireGuard (wg-easy)** | VPN | Simple UI for WireGuard, easy client management |
@@ -171,7 +171,11 @@ Set `CADDY_DOMAIN` to the same domain used by Caddy, generate three separate
 random secrets for Authelia's JWT, session, and storage encryption keys, and
 set the LDAP base DN, service user's full DN, and password. The LDAP base DN
 must match `LLDAP_LDAP_BASE_DN` in `lldap/.lldap.env`. Authelia uses the
-read-only LLDAP service account; password change and reset are disabled.
+read-only LLDAP service account; password change and reset are disabled. Also
+set `AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET` to a separate random secret
+and save the Mealie client-secret hash generated in the section below to
+`authelia/.mealie-client-secret.hash`. The Mealie signing key is generated on
+the host during `make authelia` and stored with mode `0600`.
 
 Install the private environment file and deploy:
 
@@ -193,6 +197,64 @@ Kuma's own authentication in **Settings → Security → Disable Auth**. Kuma's
 existing port remains bound to host loopback; do not publish it on a LAN or
 public interface.
 
+### Mealie OIDC authentication
+
+Mealie uses Authelia as an OIDC provider, while its Caddy route remains private
+to LAN and WireGuard clients. Authelia's OIDC provider is currently documented
+as a beta feature. The client requires one factor. Mealie permits OIDC sign-in
+only for users in the `mealie-users` LLDAP group and maps `mealie-admins` to
+Mealie administrators. Add administrators to both groups. OIDC signup creates
+eligible Mealie accounts on first sign-in; `OIDC_AUTO_REDIRECT=false` keeps
+Mealie's local login option available, including for existing local accounts.
+
+Generate one client secret and its Authelia hash with the pinned Authelia
+image:
+
+```bash
+podman run --rm ghcr.io/authelia/authelia:4.39.28 \
+  authelia crypto hash generate pbkdf2 --variant sha512 --random \
+  --random.length 72 --random.charset rfc3986
+```
+
+Use the generated plaintext secret as `OIDC_CLIENT_SECRET` in
+`mealie/.mealie.env`. Save only the complete hash, with no label or extra
+spaces, to `authelia/.mealie-client-secret.hash`; Authelia reads it from that
+private file. Do not put the hash in `.authelia.env`. Both the hash file and
+`.env` files are ignored by Git and installed with mode `0600`. Set
+`AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET` to a different random secret;
+`openssl rand -hex 32` generates an appropriate value.
+
+Create the Mealie environment file and set the Authelia discovery URL to the
+same domain configured above:
+
+```bash
+cp mealie/.mealie.env.example mealie/.mealie.env
+```
+
+Create the `mealie-users` and `mealie-admins` groups in LLDAP, add each
+authorized user to `mealie-users`, and add Mealie administrators to both.
+Existing Mealie accounts are linked by email; eligible new users are created
+when they first sign in.
+
+Deploy or update the authentication and Mealie configuration:
+
+```bash
+make authelia-env
+make authelia
+make mealie-env
+make mealie
+make authelia-status
+```
+
+The Mealie container resolves the public Authelia hostname to Caddy's fixed
+`proxy-net` address for server-side OIDC requests. Only the `auth` Caddy route
+allows requests from that private container network; the other private proxy
+routes remain restricted to LAN and WireGuard clients. Mealie trusts forwarded
+headers only from Caddy's fixed container address so generated OIDC callback
+URLs use HTTPS. Verify that authorized users can sign in through OIDC, OIDC
+sign-in is rejected for users outside the configured LLDAP group, admins receive
+the Mealie admin role, and the local login option still works.
+
 The Authelia SQLite database is in the rootless `authelia-data` volume. For a consistent backup of the SQLite database volume:
 
 ```bash
@@ -203,5 +265,4 @@ The backup script stops Authelia during export and restarts it afterward. Back
 up `~/.config/authelia` and `~/.config/lldap` separately and securely; they
 contain secrets and configuration. Back up the `lldap-data` volume as well.
 `make authentik-down` removes the retired Authentik Swarm stack but does not
-delete its old volumes. The repository no longer deploys Authentik or
-configures Mealie OIDC.
+delete its old volumes. The repository no longer deploys Authentik.

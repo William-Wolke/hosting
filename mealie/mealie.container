@@ -10,6 +10,7 @@ Image=ghcr.io/mealie-recipes/mealie:v2.8.0
 AutoUpdate=registry
 
 Network=proxy-net.network
+PodmanArgs=--add-host=auth.__CADDY_DOMAIN__:10.89.2.10
 Volume=mealie-data.volume:/app/data
 Volume=/etc/localtime:/etc/localtime:ro
 
@@ -20,6 +21,7 @@ Environment=PUID=1000
 Environment=PGID=1000
 Environment=MAX_WORKERS=1
 Environment=WEB_CONCURRENCY=1
+Environment=GUNICORN_CMD_ARGS=--forwarded-allow-ips=10.89.2.10
 EnvironmentFile=/etc/mealie/.mealie.env
 
 LogDriver=journald

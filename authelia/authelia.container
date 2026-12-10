@@ -9,6 +9,7 @@ Image=ghcr.io/authelia/authelia:4.39.28
 UserNS=keep-id
 User=1000:1000
 EnvironmentFile=%h/.config/authelia/.authelia.env
+Environment=X_AUTHELIA_CONFIG_FILTERS=template
 PublishPort=10.89.2.1:19091:9091
 Volume=%h/.config/authelia:/config:ro,Z
 Volume=authelia-data.volume:/data:Z,U

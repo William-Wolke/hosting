@@ -46,6 +46,33 @@
 	}
 }
 
+(authelia_private_proxy) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100mb
+			roll_keep 5
+		}
+		format json
+	}
+
+	# Mealie resolves the public Authelia issuer to Caddy's internal address.
+	@local remote_ip 192.168.0.0/24 10.8.0.0/24 10.89.2.0/24
+
+	handle @local {
+		route {
+			crowdsec
+			reverse_proxy {args[0]}
+		}
+	}
+
+	handle {
+		route {
+			crowdsec
+			respond "Forbidden" 403
+		}
+	}
+}
+
 (authelia_proxy) {
 	log {
 		output file /var/log/caddy/access.log {
@@ -127,7 +154,7 @@ uptime.{$CADDY_DOMAIN} {
 
 auth.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy 10.89.2.1:19091
+	import authelia_private_proxy 10.89.2.1:19091
 }
 
 vaultwarden.{$CADDY_DOMAIN} {

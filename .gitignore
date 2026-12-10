@@ -1,5 +1,6 @@
 /secrets/*
 *.env
+authelia/.mealie-client-secret.hash
 vaultwarden/vw-data
 redbot/redbot/*
 !redbot/redbot/config.json

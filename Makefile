@@ -36,7 +36,7 @@ DOCKER := docker --context envy
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
 	duckdns duckdns-env duckdns-status lldap lldap-env lldap-status lldap-down \
-	authelia authelia-env authelia-validate authelia-status authelia-down authelia-backup
+	authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
 	
 # =============================================================================
 # Help
@@ -382,14 +382,21 @@ lldap-down:
 
 # Install and start the rootless Authelia container, then apply its Caddy routes.
 AUTHELIA_UNITS := authelia.container authelia-data.volume
-authelia:
+authelia: authelia-secret-check
 	scp $(addprefix ./authelia/,$(AUTHELIA_UNITS)) \
 		./authelia/configuration.yml ./authelia/scripts/backup.sh \
 		./lldap/authelia-lldap.network $(AUTHELIA_HOST):/tmp/
 	ssh $(AUTHELIA_HOST) '\
 		test -s "$$HOME/.config/authelia/.authelia.env" || { echo "Missing ~/.config/authelia/.authelia.env - run make authelia-env first"; exit 1; }; \
+		test -s "$$HOME/.config/authelia/mealie-client-secret.hash" || { echo "Missing ~/.config/authelia/mealie-client-secret.hash - run make authelia-env first"; exit 1; }; \
 		systemctl --user is-active --quiet lldap.service || { echo "LLDAP is not active - run make lldap first"; exit 1; }; \
 		install -d -m 0700 "$$HOME/.config/authelia" "$$HOME/.config/containers/systemd" "$$HOME/.local/bin" && \
+		if [ ! -s "$$HOME/.config/authelia/oidc-private.pem" ]; then \
+			rm -f "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
+			openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
+			chmod 0600 "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
+			mv "$$HOME/.config/authelia/oidc-private.pem.tmp" "$$HOME/.config/authelia/oidc-private.pem"; \
+		fi && chmod 0600 "$$HOME/.config/authelia/oidc-private.pem" && \
 		domain=$$(sed -n 's/^CADDY_DOMAIN=//p' "$$HOME/.config/authelia/.authelia.env") && \
 		case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ~/.config/authelia/.authelia.env"; exit 1 ;; esac && \
 		case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac && \
@@ -401,6 +408,7 @@ authelia:
 		podman pull ghcr.io/authelia/authelia:4.39.28 && \
 		podman run --rm --userns=keep-id --user 1000:1000 \
 			--env-file "$$HOME/.config/authelia/.authelia.env" \
+			--env X_AUTHELIA_CONFIG_FILTERS=template \
 			--volume "$$HOME/.config/authelia:/config:ro,Z" \
 			ghcr.io/authelia/authelia:4.39.28 \
 			authelia config validate --config /config/configuration.yml && \
@@ -423,31 +431,39 @@ authelia:
 		}'
 	$(MAKE) caddy-reload
 
-authelia-env:
+authelia-env: authelia-secret-check
 	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env (copy .authelia.env.example and set the domain and secrets)"; exit 1; }
 	@grep -q '^CADDY_DOMAIN=.' ./authelia/.authelia.env || { echo "Set CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_SESSION_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_SESSION_SECRET in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_STORAGE_ENCRYPTION_KEY=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_STORAGE_ENCRYPTION_KEY in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET in ./authelia/.authelia.env"; exit 1; }
+	@! grep -q '^AUTHELIA_OIDC_MEALIE_CLIENT_SECRET_HASH=' ./authelia/.authelia.env || { echo "Remove AUTHELIA_OIDC_MEALIE_CLIENT_SECRET_HASH from ./authelia/.authelia.env; the hash belongs in ./authelia/.mealie-client-secret.hash"; exit 1; }
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
 	@! grep -q '^AUTHELIA_JWT_SECRET=' ./authelia/.authelia.env || { echo "Rename AUTHELIA_JWT_SECRET to AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET"; exit 1; }
 	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
-	@chmod 600 ./authelia/.authelia.env
+	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash
 	@set -eu; \
 	host=$(AUTHELIA_HOST); \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.authelia-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./authelia/.authelia.env "$$host:$$stage/"; \
+	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash "$$host:$$stage/"; \
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/authelia\" && \
-		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\""
-	@echo "Installed Authelia secrets and LLDAP bind credentials under ~/.config/authelia with mode 0600."
+		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\" && \
+		install -m 0600 \"$$stage/.mealie-client-secret.hash\" \"\$$HOME/.config/authelia/mealie-client-secret.hash\""
+	@echo "Installed Authelia and Mealie OIDC secrets under ~/.config/authelia with mode 0600."
+
+authelia-secret-check:
+	@test -s ./authelia/.mealie-client-secret.hash || { echo "Save the generated Mealie OIDC client hash to ./authelia/.mealie-client-secret.hash"; exit 1; }
+	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.mealie-client-secret.hash || { echo "Invalid Mealie OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
 
 authelia-validate:
 	ssh $(AUTHELIA_HOST) '\
 		podman run --rm --userns=keep-id --user 1000:1000 \
 			--env-file "$$HOME/.config/authelia/.authelia.env" \
+			--env X_AUTHELIA_CONFIG_FILTERS=template \
 			--volume "$$HOME/.config/authelia:/config:ro,Z" \
 			ghcr.io/authelia/authelia:4.39.28 \
 			authelia config validate --config /config/configuration.yml'
@@ -815,7 +831,14 @@ podman-volume-backup-install:
 MEALIE_UNITS := mealie.container mealie-data.volume
 
 mealie:
-	scp $(addprefix ./mealie/,$(MEALIE_UNITS)) william@192.168.0.129:/tmp/
+	@set -eu; \
+	test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - set CADDY_DOMAIN before deploying Mealie"; exit 1; }; \
+	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
+	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
+	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
+	sed "s/__CADDY_DOMAIN__/$$domain/g" ./mealie/mealie.container > /tmp/mealie.container; \
+	trap 'rm -f /tmp/mealie.container' EXIT; \
+	scp /tmp/mealie.container ./mealie/mealie-data.volume william@192.168.0.129:/tmp/; \
 	ssh -t william@192.168.0.129 '\
 		sudo test -s /etc/mealie/.mealie.env || { echo "Missing /etc/mealie/.mealie.env - run make mealie-env first"; exit 1; } && \
 		sudo mkdir -p /etc/containers/systemd && \
@@ -827,10 +850,28 @@ mealie:
 	'
 
 mealie-env:
+	@test -s ./mealie/.mealie.env || { echo "Missing ./mealie/.mealie.env - copy .mealie.env.example and configure OIDC"; exit 1; }
+	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - configure CADDY_DOMAIN first"; exit 1; }
+	@grep -q '^OIDC_AUTH_ENABLED=true$$' ./mealie/.mealie.env || { echo "Enable OIDC_AUTH_ENABLED in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_SIGNUP_ENABLED=true$$' ./mealie/.mealie.env || { echo "Enable OIDC_SIGNUP_ENABLED in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_AUTO_REDIRECT=false$$' ./mealie/.mealie.env || { echo "Set OIDC_AUTO_REDIRECT=false to preserve the local login option"; exit 1; }
+	@grep -q '^OIDC_CLIENT_ID=mealie$$' ./mealie/.mealie.env || { echo "Set OIDC_CLIENT_ID=mealie in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_CLIENT_SECRET=.' ./mealie/.mealie.env || { echo "Set OIDC_CLIENT_SECRET in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_USER_GROUP=.' ./mealie/.mealie.env || { echo "Set OIDC_USER_GROUP in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_ADMIN_GROUP=.' ./mealie/.mealie.env || { echo "Set OIDC_ADMIN_GROUP in ./mealie/.mealie.env"; exit 1; }
+	@grep -q '^OIDC_GROUPS_CLAIM=groups$$' ./mealie/.mealie.env || { echo "Set OIDC_GROUPS_CLAIM=groups in ./mealie/.mealie.env"; exit 1; }
+	@set -eu; \
+	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
+	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
+	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
+	grep -Fqx "OIDC_CONFIGURATION_URL=https://auth.$$domain/.well-known/openid-configuration" ./mealie/.mealie.env || { echo "Set OIDC_CONFIGURATION_URL to https://auth.$$domain/.well-known/openid-configuration"; exit 1; }
+	@! grep -q 'REPLACE_ME' ./mealie/.mealie.env || { echo "Replace all REPLACE_ME values in ./mealie/.mealie.env"; exit 1; }
+	@chmod 600 ./mealie/.mealie.env
 	scp ./mealie/.mealie.env william@192.168.0.129:/tmp/.mealie.env 
 	ssh -t william@192.168.0.129 '\
 		sudo install -d -m 0755 /etc/mealie && \
-		sudo install -Dm600 /tmp/.mealie.env /etc/mealie/.mealie.env \
+		sudo install -Dm600 /tmp/.mealie.env /etc/mealie/.mealie.env && \
+		rm -f /tmp/.mealie.env \
 	'
 
 mealie-migrate:
