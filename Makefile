@@ -362,8 +362,18 @@ authelia:
 			systemctl --user restart authelia.service; \
 		else \
 			systemctl --user start authelia.service; \
-		fi && \
-		curl --fail --silent --show-error http://10.89.2.1:19091/api/health >/dev/null'
+		fi && { \
+		ready=0; attempt=0; \
+		while [ "$$attempt" -lt 30 ]; do \
+			if curl --fail --silent --max-time 2 http://10.89.2.1:19091/api/health >/dev/null; then ready=1; break; fi; \
+			attempt=$$((attempt + 1)); sleep 1; \
+		done; \
+		if [ "$$ready" -ne 1 ]; then \
+			echo "Authelia health check failed after 30 seconds." >&2; \
+			systemctl --user status authelia.service --no-pager; \
+			exit 1; \
+		fi; \
+		}'
 	$(MAKE) caddy-reload
 
 authelia-env:
