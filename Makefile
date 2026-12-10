@@ -27,20 +27,15 @@ DOCKER := docker --context envy
 .PHONY: help swarm-init swarm-status create-networks stop-compose recreate-networks \
         check-secrets create-secrets create-configs update-configs \
         check-volumes inspect-volumes backup-volumes migrate-volumes \
-<<<<<<< HEAD
-        mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden \
-        gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
-        copyparty technitium \
-=======
         mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden vaultwarden-env \
         vaultwarden-backup-install vaultwarden-backup vaultwarden-backup-list vaultwarden-restore \
-        gluetun-qb gluetun-qb-up gluetun-qb-down copyparty technitium \
->>>>>>> william-wolke-vaultwarden-podman-quadlet
+        gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
+        copyparty technitium \
         tasks crafty tech coredns authentik homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
-	duckdns duckdns-env duckdns-status
+	duckdns duckdns-env duckdns-status goaccess goaccess-status
 	
 # =============================================================================
 # Help
@@ -72,6 +67,7 @@ help:
 	@echo "  mealie           Recipe manager"
 	@echo "  searxng          Privacy-respecting metasearch engine"
 	@echo "  caddy            Deploy Quadlet units for caddy + crowdsec"
+	@echo "  goaccess         Deploy private Caddy traffic dashboard"
 	@echo "  caddy-build      Build caddy image on remote host, then deploy"
 	@echo "  caddy-reload     Reload caddy config without full restart"
 	@echo "  caddy-env        Upload remotes .env file for caddy"
@@ -231,6 +227,7 @@ migrate-volumes:
 caddy:
 	scp ./caddy/caddy.container ./caddy/crowdsec.container \
 		./caddy/caddy-data.volume ./caddy/caddy-config.volume ./caddy/caddy-logs.volume \
+		./goaccess/goaccess-report.volume \
 		./caddy/proxy-net.network ./caddy/crowdsec-db.volume ./caddy/crowdsec.network \
 		./caddy/conf/Caddyfile ./caddy/crowdsec/acquis.yaml \
 		william@192.168.0.129:/tmp/
@@ -241,6 +238,7 @@ caddy:
 		sudo install -Dm644 /tmp/caddy-data.volume /etc/containers/systemd/caddy-data.volume && \
 		sudo install -Dm644 /tmp/caddy-config.volume /etc/containers/systemd/caddy-config.volume && \
 		sudo install -Dm644 /tmp/caddy-logs.volume /etc/containers/systemd/caddy-logs.volume && \
+		sudo install -Dm644 /tmp/goaccess-report.volume /etc/containers/systemd/goaccess-report.volume && \
 		sudo install -Dm644 /tmp/crowdsec-db.volume /etc/containers/systemd/crowdsec-db.volume && \
 	sudo install -Dm644 /tmp/crowdsec.network /etc/containers/systemd/crowdsec.network && \
 	sudo install -Dm644 /tmp/proxy-net.network /etc/containers/systemd/proxy-net.network && \
@@ -251,6 +249,35 @@ caddy:
 		sudo systemctl restart caddy.service && \
 		sudo systemctl status crowdsec.service --no-pager && \
 		sudo systemctl status caddy.service --no-pager \
+	'
+
+# GoAccess traffic dashboard
+.PHONY: goaccess goaccess-install goaccess-status
+
+goaccess: goaccess-install
+	@$(MAKE) caddy
+
+goaccess-install:
+	scp ./goaccess/goaccess.container ./goaccess/goaccess-report.volume \
+		./caddy/caddy-logs.volume ./caddy/proxy-net.network \
+		william@192.168.0.129:/tmp/
+	ssh -t william@192.168.0.129 '\
+		sudo test -s /etc/caddy/.caddy.env || { echo "Missing /etc/caddy/.caddy.env - configure Caddy first"; exit 1; } && \
+		sudo mkdir -p /etc/goaccess /etc/containers/systemd && \
+		domain=$$(sudo awk -F= '\''$$1 == "CADDY_DOMAIN" { value=substr($$0, index($$0, "=") + 1); if (value !~ /^[A-Za-z0-9.-]+$$/) exit 2; print value; found=1; exit } END { if (!found) exit 1 }'\'' /etc/caddy/.caddy.env) && \
+		printf "log-format CADDY\nreal-time-html true\noutput /var/www/goaccess/index.html\naddr 0.0.0.0\nport 7890\nws-url wss://goaccess.%s\norigin https://goaccess.%s\n" "$$domain" "$$domain" | sudo install -Dm644 /dev/stdin /etc/goaccess/goaccess.conf && \
+		for f in goaccess.container goaccess-report.volume caddy-logs.volume proxy-net.network; do \
+			sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; \
+		done && \
+		sudo systemctl daemon-reload && \
+		sudo systemctl restart goaccess.service && \
+		sudo systemctl status goaccess.service --no-pager \
+	'
+
+goaccess-status:
+	ssh -t william@192.168.0.129 '\
+		sudo systemctl status goaccess.service --no-pager && \
+		sudo podman ps --filter name=goaccess \
 	'
 
 # Build custom caddy image on the remote host, then deploy Quadlet units

@@ -155,6 +155,37 @@ vaultls.{$CADDY_DOMAIN} {
 	import private_proxy vaultls:80
 }
 
+goaccess.{$CADDY_DOMAIN} {
+	import tls_dns
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100mb
+			roll_keep 5
+		}
+		format json
+	}
+
+	@local remote_ip 192.168.0.0/24 10.8.0.0/24
+	@websocket header Upgrade websocket
+
+	handle @local {
+		route {
+			crowdsec
+			reverse_proxy @websocket goaccess:7890
+			root * /var/www/goaccess
+			file_server
+		}
+	}
+
+	handle {
+		route {
+			crowdsec
+			respond "Forbidden" 403
+		}
+	}
+}
+
 # Catch-all for undefined subdomains
 *.{$CADDY_DOMAIN} {
 	tls {

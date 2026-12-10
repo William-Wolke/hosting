@@ -1,0 +1,5 @@
+[Unit]
+Description=GoAccess generated dashboard
+
+[Volume]
+VolumeName=goaccess_report

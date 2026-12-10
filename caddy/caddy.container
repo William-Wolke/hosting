@@ -22,7 +22,8 @@ PublishPort=443:443/udp
 
 Volume=caddy-data.volume:/data
 Volume=caddy-config.volume:/config
-Volume=caddy-logs.volume:/var/log/caddy
+Volume=caddy-logs.volume:/var/log/caddy:z
+Volume=goaccess-report.volume:/var/www/goaccess:ro,z
 Volume=/etc/caddy:/etc/caddy:ro,Z
 Volume=/etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,Z
 Volume=/home/william/kubbe-web:/var/www/kubbe-web:ro,Z

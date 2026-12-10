@@ -18,6 +18,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 |---------|---------|--------------|
 | **Caddy** | Reverse proxy, TLS | Automatic HTTPS, simple config, built-in DuckDNS support |
 | **CrowdSec** | Security/WAF | Community-driven threat intelligence, Caddy integration |
+| **GoAccess** | Traffic analytics | Private real-time dashboard for Caddy access logs |
 | **Authentik** | SSO/Identity | Self-hosted alternative to Auth0, supports OIDC/SAML |
 | **Vaultwarden** | Password manager | Lightweight Bitwarden-compatible server |
 | **WireGuard (wg-easy)** | VPN | Simple UI for WireGuard, easy client management |
@@ -87,6 +88,9 @@ make gluetun-qb
 make caddy
 make gluetun-qb-status
 
+make goaccess
+make goaccess-status
+
 # Stop the rootless stack before manually restoring legacy Compose
 make gluetun-qb-down
 # docker --context envy compose -f ./gluetun-qb/compose.yml up -d
@@ -103,5 +107,9 @@ The rootless user timer runs a Mullvad health/egress check every minute and repo
 Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://192.168.0.129:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
 
 Back up the existing application data before cutover. `make gluetun-qb` first stops any legacy Compose containers that share the app data, then deploys the rootless Quadlets. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
+
+## Traffic dashboard
+
+GoAccess runs as a Podman Quadlet with its process set to UID/GID `1000:1000` (`william`), all Linux capabilities dropped, and privilege escalation disabled. Podman assigns the shared Caddy log volume to this UID/GID while mounting it read-only in GoAccess. Caddy serves the generated real-time dashboard at `https://goaccess.<CADDY_DOMAIN>` and proxies its WebSocket updates. The route follows the same LAN- and WireGuard-only restriction as other private services; it is not exposed on a host port. `make goaccess` deploys the service and then applies the Caddy route. The dashboard only counts requests that reach Caddy, so firewall-dropped traffic and connections to services that bypass Caddy are not included.
 
 See `make help` for all commands.

@@ -1,0 +1,31 @@
+[Unit]
+Description=GoAccess Caddy traffic dashboard
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/etc/goaccess
+
+[Container]
+ContainerName=goaccess
+Image=docker.io/allinurl/goaccess:latest
+AutoUpdate=registry
+User=1000:1000
+DropCapability=all
+NoNewPrivileges=true
+Exec=--config-file=/etc/goaccess/goaccess.conf /var/log/caddy/access.log
+
+Network=proxy-net.network
+PodmanArgs=--network-alias=goaccess
+
+Volume=caddy-logs.volume:/var/log/caddy:ro,U,z
+Volume=goaccess-report.volume:/var/www/goaccess:U,z
+Volume=/etc/goaccess/goaccess.conf:/etc/goaccess/goaccess.conf:ro,Z
+
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
