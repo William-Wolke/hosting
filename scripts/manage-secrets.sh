@@ -33,16 +33,16 @@ SECRETS=(
     "gluetun_wireguard_addresses"
     # Discord/Redbot
     "discord_token"
+<<<<<<< HEAD
     # Authentik
     "authentik_pg_pass"
     "authentik_secret_key"
+=======
+    # SearXNG
+    "searxng_secret_key"
+>>>>>>> william-wolke-authelia-authentication
     # Mealie
     "mealie_base_url"
-    "mealie_oidc_config_url"
-    "mealie_oidc_client_id"
-    "mealie_oidc_client_secret"
-    "mealie_oidc_user_group"
-    "mealie_oidc_admin_group"
     # DuckDNS
     "duckdns_subdomains"
     "duckdns_token"

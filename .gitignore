@@ -1,5 +1,6 @@
 /secrets/*
 *.env
+authelia/users_database.yml
 vaultwarden/vw-data
 redbot/redbot/*
 !redbot/redbot/config.json
