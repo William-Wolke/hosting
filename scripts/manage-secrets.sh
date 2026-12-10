@@ -36,8 +36,6 @@ SECRETS=(
     # Authentik
     "authentik_pg_pass"
     "authentik_secret_key"
-    # SearXNG
-    "searxng_secret_key"
     # Mealie
     "mealie_base_url"
     "mealie_oidc_config_url"
@@ -55,8 +53,6 @@ SECRETS=(
 CONFIGS=(
     "caddyfile:caddy/conf/Caddyfile"
     "crowdsec_acquis:caddy/crowdsec/acquis.yaml"
-    "searxng_settings:searxng/config/settings.yml"
-    "searxng_uwsgi:searxng/config/uwsgi.ini"
     "copyparty_conf:copyparty/copyparty.conf"
 )
 

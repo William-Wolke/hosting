@@ -23,7 +23,6 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 | **Vaultwarden** | Password manager | Lightweight Bitwarden-compatible server |
 | **WireGuard (wg-easy)** | VPN | Simple UI for WireGuard, easy client management |
 | **Technitium** | DNS server | Ad-blocking DNS for VPN clients |
-| **SearXNG** | Search engine | Privacy-respecting metasearch, no tracking |
 | **Mealie** | Recipe manager | Clean UI, supports OIDC, good recipe import |
 | **Uptime Kuma** | Monitoring | Simple uptime monitoring with notifications |
 | **Copyparty** | File sharing | Lightweight file server with web UI |
@@ -31,9 +30,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 | **Prowlarr** | Indexer manager | Manages torrent indexers for *arr apps |
 | **Gluetun** | VPN client | Routes container traffic through Mullvad VPN |
 | **Red-DiscordBot** | Discord bot | Modular Python bot |
-| **Crafty** | Minecraft server | Web-based Minecraft server manager |
 | **DuckDNS** | Dynamic DNS | Free DDNS, updates IP automatically |
-| **Tasks.md** | Task management | Markdown-based task lists |
 
 ## Network Architecture
 
@@ -48,8 +45,7 @@ Internet
      ▼
 ┌─────────────────────────────────┐
 │  Services (Swarm)               │
-│  mealie, vaultwarden, searxng,  │
-│  authentik, uptime-kuma, etc.   │
+│  authentik, redbot, copyparty   │
 └─────────────────────────────────┘
      │
      │ host-published Prowlarr port

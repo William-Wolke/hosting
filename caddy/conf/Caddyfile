@@ -110,16 +110,6 @@ prowlarr.{$CADDY_DOMAIN} {
 	import private_proxy 192.168.0.129:9696
 }
 
-search.{$CADDY_DOMAIN} {
-	import tls_dns
-	import private_proxy searxng:8080
-}
-
-tasks.{$CADDY_DOMAIN} {
-	import tls_dns
-	import private_proxy tasks-md:8080
-}
-
 copyparty.{$CADDY_DOMAIN} {
 	import tls_dns
 	import private_proxy copyparty:3923

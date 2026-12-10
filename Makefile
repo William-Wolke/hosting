@@ -27,11 +27,11 @@ DOCKER := docker --context envy
 .PHONY: help swarm-init swarm-status create-networks stop-compose recreate-networks \
         check-secrets create-secrets create-configs update-configs \
         check-volumes inspect-volumes backup-volumes migrate-volumes \
-        mealie searxng caddy caddy-build caddy-reload caddy-env redbot vaultwarden vaultwarden-env \
+        mealie caddy caddy-build caddy-reload caddy-env redbot vaultwarden vaultwarden-env \
         vaultwarden-backup-install vaultwarden-backup vaultwarden-backup-list vaultwarden-restore \
         gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
         copyparty technitium \
-        tasks crafty tech coredns authentik homeassistant \
+        tech coredns authentik homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
@@ -65,7 +65,6 @@ help:
 	@echo ""
 	@echo "Service Deployment:"
 	@echo "  mealie           Recipe manager"
-	@echo "  searxng          Privacy-respecting metasearch engine"
 	@echo "  caddy            Deploy Quadlet units for caddy + crowdsec"
 	@echo "  goaccess         Deploy private Caddy traffic dashboard"
 	@echo "  caddy-build      Build caddy image on remote host, then deploy"
@@ -89,8 +88,6 @@ help:
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
 	@echo "  uptime-kuma-status Show Uptime Kuma service status"
-	@echo "  tasks            Task management"
-	@echo "  crafty           Minecraft server manager"
 	@echo "  authentik        Identity provider / SSO"
 	@echo "  immich           Deploy Quadlet units for immich (server, ML, postgres, valkey)"
 	@echo "  immich-env       Upload immich/.immich.env to /etc/immich/.immich.env"
@@ -164,15 +161,12 @@ stop-compose:
 	@echo ""
 	-$(DOCKER) compose -f ./caddy/compose.yml down
 	-$(DOCKER) compose -f ./authentik/compose.yml down
-	-$(DOCKER) compose -f ./searxng/compose.yml down
 	-$(DOCKER) compose -f ./uptime-kuma/compose.yml down
 	-$(DOCKER) compose -f ./copyparty/compose.yml down
 	-$(DOCKER) compose -f ./technitium/compose.yml down
-	-$(DOCKER) compose -f ./tasks/compose.yml down
 	-$(DOCKER) compose -f ./mealie/compose.yml down
 	-$(DOCKER) compose -f ./wg-easy/compose.yml down
 	-$(DOCKER) compose -f ./redbot/compose.yml down
-	-$(DOCKER) compose -f ./crafty/compose.yml down
 	-$(DOCKER) compose -f ./duckdns/compose.yml down
 	@echo ""
 	@echo "All compose services stopped."
@@ -344,11 +338,6 @@ tech:
 # Services - Applications
 # =============================================================================
 
-# Privacy-respecting search engine
-searxng:
-	$(DOCKER) stack rm searxng || true
-	$(DOCKER) stack deploy -c ./searxng/compose.yml searxng
-
 # Deploy or update Vaultwarden's rootless Podman Quadlet units.
 VAULTWARDEN_UNITS := vaultwarden.container vaultwarden-data.volume
 VAULTWARDEN_BACKUP_UNITS := vaultwarden-backup.service vaultwarden-backup.timer
@@ -425,16 +414,6 @@ redbot-playlist-sync-install:
 copyparty:
 	$(DOCKER) stack rm copyparty || true
 	$(DOCKER) stack deploy -c ./copyparty/compose.yml copyparty
-
-# Task management
-tasks:
-	$(DOCKER) stack rm tasks || true
-	$(DOCKER) stack deploy -c ./tasks/compose.yml tasks
-
-# Minecraft server manager
-crafty:
-	$(DOCKER) stack rm crafty || true
-	$(DOCKER) stack deploy -c ./crafty/compose.yml crafty
 
 # =============================================================================
 # Services - Docker Compose (not Swarm compatible)
