@@ -27,9 +27,9 @@ DOCKER := docker --context envy
 .PHONY: help swarm-init swarm-status create-networks stop-compose recreate-networks \
         check-secrets create-secrets create-configs update-configs \
         check-volumes inspect-volumes backup-volumes migrate-volumes \
-        mealie searxng caddy caddy-build caddy-reload caddy-env redbot \
-        vaultwarden vaultwarden-env vaultwarden-backup-install vaultwarden-backup \
-        vaultwarden-backup-list vaultwarden-restore \
+        mealie caddy caddy-build caddy-reload caddy-env redbot redbot-env redbot-swarm-remove \
+        redbot-down redbot-status vaultwarden vaultwarden-env \
+        vaultwarden-backup-install vaultwarden-backup vaultwarden-backup-list vaultwarden-restore \
         gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
         copyparty technitium tasks crafty tech coredns authentik-down homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
@@ -71,7 +71,11 @@ help:
 	@echo "  caddy-build      Build caddy image on remote host, then deploy"
 	@echo "  caddy-reload     Reload caddy config without full restart"
 	@echo "  caddy-env        Upload remotes .env file for caddy"
-	@echo "  redbot           Discord bot"
+	@echo "  redbot           Install/redeploy Redbot as a rootless user Quadlet"
+	@echo "  redbot-env       Install the Redbot token for william's user service"
+	@echo "  redbot-swarm-remove  Cut over from Swarm, migrate data, and remove the old stack"
+	@echo "  redbot-down      Stop the rootless Redbot user service"
+	@echo "  redbot-status    Show rootless and Swarm Redbot status"
 	@echo "  vaultwarden      Deploy or update rootless Vaultwarden Quadlet"
 	@echo "  vaultwarden-env  Install Vaultwarden environment settings"
 	@echo "  vaultwarden-backup-install  Install the rootless backup timer"
@@ -493,11 +497,72 @@ vaultwarden-restore:
 	@test -n "$(BACKUP)" || { echo "Usage: make vaultwarden-restore BACKUP=vaultwarden-backup-YYYYMMDD-HHMMSS.tar.gz"; exit 1; }
 	ssh -t $(VAULTWARDEN_HOST) "~/.local/bin/vaultwarden-restore.sh '$(VAULTWARDEN_BACKUP_DIR)/$(BACKUP)'"
 
-# Discord bot
+# Discord bot - stage the Quadlet first; the explicit cutover target removes Swarm.
+REDBOT_HOST := william@192.168.0.129
+REDBOT_UNITS := redbot.container redbot-data.volume
+
 redbot:
-	$(DOCKER) stack rm redbot || true
-	sleep 5
-	$(DOCKER) stack deploy -c ./redbot/compose.yml redbot
+	scp $(addprefix ./redbot/,$(REDBOT_UNITS)) \
+		./redbot/redbot.container.d/10-autostart.conf $(REDBOT_HOST):/tmp/
+	ssh -t $(REDBOT_HOST) '\
+		test -s "$$HOME/.config/redbot/redbot.env" || { echo "Missing ~/.config/redbot/redbot.env; run make redbot-env first"; exit 1; }; \
+		test -d /media/sambashare/music/localtracks && test -r /media/sambashare/music/localtracks || { echo "Missing or unreadable /media/sambashare/music/localtracks"; exit 1; }; \
+		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
+		install -m 0644 /tmp/redbot.container /tmp/redbot-data.volume "$$HOME/.config/containers/systemd/" && \
+		rm -f /tmp/redbot.container /tmp/redbot-data.volume && \
+		sudo loginctl enable-linger william && \
+		podman pull docker.io/phasecorex/red-discordbot && \
+		systemctl --user daemon-reload && \
+		systemctl --user cat redbot.service >/dev/null'
+	@set -eu; \
+	services=$$($(DOCKER) service ls --filter label=com.docker.stack.namespace=redbot -q); \
+	volume_state=$$(ssh "$(REDBOT_HOST)" 'if podman volume exists redbot-data; then echo yes; else echo no; fi'); \
+	if [ -n "$$services" ]; then \
+		echo "Redbot Quadlet is staged. Swarm is still running; verify the unit, then run make redbot-swarm-remove to cut over."; \
+	elif [ "$$volume_state" = yes ]; then \
+		ssh "$(REDBOT_HOST)" 'if [ ! -f "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf" ]; then \
+			install -d -m 0700 "$$HOME/.config/containers/systemd/redbot.container.d" && \
+			install -m 0644 /tmp/10-autostart.conf "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf"; \
+			fi && \
+			rm -f /tmp/10-autostart.conf && \
+			systemctl --user daemon-reload && \
+			systemctl --user restart redbot.service && \
+			systemctl --user status redbot.service --no-pager'; \
+	else \
+		echo "Redbot Quadlet is staged. Run make redbot-swarm-remove to migrate the Swarm data and start the user service."; \
+	fi
+
+redbot-env:
+	@test -s ./redbot/.redbot.env || { echo "Missing ./redbot/.redbot.env (copy .redbot.env.example and set TOKEN)"; exit 1; }
+	@grep -Eq '^TOKEN=.' ./redbot/.redbot.env || { echo "redbot/.redbot.env must contain a non-empty TOKEN"; exit 1; }
+	@chmod 600 ./redbot/.redbot.env
+	@set -eu; \
+	host="$(REDBOT_HOST)"; \
+	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.redbot-env.XXXXXXXX"'); \
+	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
+	scp ./redbot/.redbot.env "$$host:$$stage/redbot.env"; \
+	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/redbot\" && \
+		install -m 0600 \"$$stage/redbot.env\" \"\$$HOME/.config/redbot/redbot.env\""
+	@echo "Uploaded Redbot token to ~/.config/redbot/redbot.env"
+
+redbot-swarm-remove: redbot
+	bash ./scripts/migrate-redbot-volume.sh
+	ssh "$(REDBOT_HOST)" 'podman volume exists redbot-data && \
+		if [ ! -f "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf" ]; then \
+			install -d -m 0700 "$$HOME/.config/containers/systemd/redbot.container.d" && \
+			install -m 0644 /tmp/10-autostart.conf "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf"; \
+		fi && \
+		rm -f /tmp/10-autostart.conf && \
+		systemctl --user daemon-reload && \
+		systemctl --user start redbot.service && \
+		systemctl --user status redbot.service --no-pager'
+
+redbot-down:
+	ssh $(REDBOT_HOST) 'systemctl --user stop redbot.service'
+
+redbot-status:
+	ssh $(REDBOT_HOST) 'systemctl --user show redbot.service --property=LoadState,ActiveState,SubState --no-pager && podman ps --filter name=redbot'
+	$(DOCKER) service ls --filter label=com.docker.stack.namespace=redbot
 
 redbot-playlist-sync-install:
 
