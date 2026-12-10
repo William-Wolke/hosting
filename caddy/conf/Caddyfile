@@ -179,7 +179,7 @@ technitium.{$CADDY_DOMAIN} {
 
 homeassistant.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy homeassistant:8123
+	reverse_proxy homeassistant:8123
 }
 
 immich.{$CADDY_DOMAIN} {
