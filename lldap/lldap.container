@@ -1,0 +1,29 @@
+[Unit]
+Description=LLDAP directory service
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=lldap
+Image=docker.io/lldap/lldap:stable-debian
+Environment=UID=1000
+Environment=GID=1000
+EnvironmentFile=%h/.config/lldap/.lldap.env
+Network=authelia-lldap.network
+PublishPort=127.0.0.1:17170:17170
+Volume=lldap-data.volume:/data:Z,U
+HealthCmd=/app/lldap healthcheck
+HealthInterval=30s
+HealthRetries=3
+HealthStartPeriod=15s
+HealthTimeout=30s
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

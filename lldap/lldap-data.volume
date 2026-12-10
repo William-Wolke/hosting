@@ -1,0 +1,5 @@
+[Unit]
+Description=LLDAP persistent data
+
+[Volume]
+VolumeName=lldap-data

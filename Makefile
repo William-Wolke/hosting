@@ -35,8 +35,8 @@ DOCKER := docker --context envy
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
-	duckdns duckdns-env duckdns-status authelia authelia-env authelia-validate \
-	authelia-status authelia-down authelia-backup
+	duckdns duckdns-env duckdns-status lldap lldap-env lldap-status lldap-down \
+	authelia authelia-env authelia-validate authelia-status authelia-down authelia-backup
 	
 # =============================================================================
 # Help
@@ -94,11 +94,15 @@ help:
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
 	@echo "  uptime-kuma-status Show Uptime Kuma service status"
 	@echo "  authelia         Deploy the rootless Authelia Quadlet and reload Caddy"
-	@echo "  authelia-env     Install Authelia secrets and local user database"
+	@echo "  authelia-env     Install Authelia secrets and LLDAP bind credentials"
 	@echo "  authelia-validate Validate the remote Authelia configuration"
 	@echo "  authelia-status  Show Authelia unit and host-port health"
 	@echo "  authelia-down    Stop the rootless Authelia service"
 	@echo "  authelia-backup  Export the rootless Authelia data volume"
+	@echo "  lldap            Deploy the rootless LLDAP Quadlet user service"
+	@echo "  lldap-env        Install LLDAP secrets for the rootless user service"
+	@echo "  lldap-status     Show LLDAP unit and health status"
+	@echo "  lldap-down       Stop the rootless LLDAP service"
 	@echo "  authentik-down   Remove the legacy Authentik Swarm stack"
 	@echo "  immich           Deploy Quadlet units for immich (server, ML, postgres, valkey)"
 	@echo "  immich-env       Upload immich/.immich.env to /etc/immich/.immich.env"
@@ -336,25 +340,64 @@ caddy-reload:
 authentik-down:
 	$(DOCKER) stack rm authentik
 
-# Install and start the rootless Authelia container, then apply its Caddy routes.
-AUTHELIA_UNITS := authelia.container authelia-data.volume
+LLDAP_UNITS := lldap.container lldap-data.volume authelia-lldap.network
 AUTHELIA_HOST := william@192.168.0.129
 
+lldap:
+	scp $(addprefix ./lldap/,$(LLDAP_UNITS)) $(AUTHELIA_HOST):/tmp/
+	ssh -t $(AUTHELIA_HOST) '\
+		test -s "$$HOME/.config/lldap/.lldap.env" || { echo "Missing ~/.config/lldap/.lldap.env - run make lldap-env first"; exit 1; }; \
+		install -d -m 0700 "$$HOME/.config/lldap" "$$HOME/.config/containers/systemd" && \
+		install -m 0644 /tmp/lldap.container /tmp/lldap-data.volume /tmp/authelia-lldap.network "$$HOME/.config/containers/systemd/" && \
+		rm -f /tmp/lldap.container /tmp/lldap-data.volume /tmp/authelia-lldap.network && \
+		sudo loginctl enable-linger william && \
+		systemctl --user daemon-reload && \
+		systemctl --user restart lldap.service'
+
+lldap-env:
+	@test -s ./lldap/.lldap.env || { echo "Missing ./lldap/.lldap.env (copy .lldap.env.example and set the base DN and secrets)"; exit 1; }
+	@grep -q '^LLDAP_JWT_SECRET=.' ./lldap/.lldap.env || { echo "Set LLDAP_JWT_SECRET in ./lldap/.lldap.env"; exit 1; }
+	@grep -q '^LLDAP_KEY_SEED=.' ./lldap/.lldap.env || { echo "Set LLDAP_KEY_SEED in ./lldap/.lldap.env"; exit 1; }
+	@grep -q '^LLDAP_LDAP_BASE_DN=.' ./lldap/.lldap.env || { echo "Set LLDAP_LDAP_BASE_DN in ./lldap/.lldap.env"; exit 1; }
+	@grep -q '^LLDAP_LDAP_USER_PASS=.' ./lldap/.lldap.env || { echo "Set LLDAP_LDAP_USER_PASS in ./lldap/.lldap.env"; exit 1; }
+	@! grep -q 'REPLACE_ME' ./lldap/.lldap.env || { echo "Replace all REPLACE_ME values in ./lldap/.lldap.env"; exit 1; }
+	@chmod 600 ./lldap/.lldap.env
+	@set -eu; \
+	host=$(AUTHELIA_HOST); \
+	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.lldap-env.XXXXXXXX"'); \
+	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
+	scp ./lldap/.lldap.env "$$host:$$stage/"; \
+	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/lldap\" && \
+		install -m 0600 \"$$stage/.lldap.env\" \"\$$HOME/.config/lldap/.lldap.env\""
+	@echo "Installed LLDAP secrets under ~/.config/lldap with mode 0600."
+
+lldap-status:
+	ssh $(AUTHELIA_HOST) '\
+		systemctl --user status lldap.service --no-pager && \
+		podman ps --filter name=lldap && \
+		podman exec lldap /app/lldap healthcheck'
+
+lldap-down:
+	ssh $(AUTHELIA_HOST) 'systemctl --user stop lldap.service'
+
+# Install and start the rootless Authelia container, then apply its Caddy routes.
+AUTHELIA_UNITS := authelia.container authelia-data.volume
 authelia:
 	scp $(addprefix ./authelia/,$(AUTHELIA_UNITS)) \
-		./authelia/configuration.yml ./authelia/scripts/backup.sh $(AUTHELIA_HOST):/tmp/
+		./authelia/configuration.yml ./authelia/scripts/backup.sh \
+		./lldap/authelia-lldap.network $(AUTHELIA_HOST):/tmp/
 	ssh $(AUTHELIA_HOST) '\
 		test -s "$$HOME/.config/authelia/.authelia.env" || { echo "Missing ~/.config/authelia/.authelia.env - run make authelia-env first"; exit 1; }; \
-		test -s "$$HOME/.config/authelia/users_database.yml" || { echo "Missing ~/.config/authelia/users_database.yml - run make authelia-env first"; exit 1; }; \
+		systemctl --user is-active --quiet lldap.service || { echo "LLDAP is not active - run make lldap first"; exit 1; }; \
 		install -d -m 0700 "$$HOME/.config/authelia" "$$HOME/.config/containers/systemd" "$$HOME/.local/bin" && \
 		domain=$$(sed -n 's/^CADDY_DOMAIN=//p' "$$HOME/.config/authelia/.authelia.env") && \
 		case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ~/.config/authelia/.authelia.env"; exit 1 ;; esac && \
 		case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac && \
-		install -m 0644 /tmp/authelia.container /tmp/authelia-data.volume "$$HOME/.config/containers/systemd/" && \
+		install -m 0644 /tmp/authelia.container /tmp/authelia-data.volume /tmp/authelia-lldap.network "$$HOME/.config/containers/systemd/" && \
 		sed "s/__CADDY_DOMAIN__/$$domain/g" /tmp/configuration.yml > /tmp/authelia-configuration.yml && \
 		install -m 0644 /tmp/authelia-configuration.yml "$$HOME/.config/authelia/configuration.yml" && \
 		install -m 0755 /tmp/backup.sh "$$HOME/.local/bin/authelia-backup.sh" && \
-		rm -f /tmp/authelia.container /tmp/authelia-data.volume /tmp/configuration.yml /tmp/authelia-configuration.yml /tmp/backup.sh && \
+		rm -f /tmp/authelia.container /tmp/authelia-data.volume /tmp/authelia-lldap.network /tmp/configuration.yml /tmp/authelia-configuration.yml /tmp/backup.sh && \
 		podman pull ghcr.io/authelia/authelia:4.39.28 && \
 		podman run --rm --userns=keep-id --user 1000:1000 \
 			--env-file "$$HOME/.config/authelia/.authelia.env" \
@@ -382,24 +425,24 @@ authelia:
 
 authelia-env:
 	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env (copy .authelia.env.example and set the domain and secrets)"; exit 1; }
-	@test -s ./authelia/users_database.yml || { echo "Missing ./authelia/users_database.yml (copy users_database.yml.example and add an Argon2 password digest)"; exit 1; }
 	@grep -q '^CADDY_DOMAIN=.' ./authelia/.authelia.env || { echo "Set CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_SESSION_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_SESSION_SECRET in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_STORAGE_ENCRYPTION_KEY=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_STORAGE_ENCRYPTION_KEY in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
 	@! grep -q '^AUTHELIA_JWT_SECRET=' ./authelia/.authelia.env || { echo "Rename AUTHELIA_JWT_SECRET to AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET"; exit 1; }
 	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
-	@! grep -q 'REPLACE_WITH' ./authelia/users_database.yml || { echo "Replace the password placeholder in ./authelia/users_database.yml"; exit 1; }
-	@chmod 600 ./authelia/.authelia.env ./authelia/users_database.yml
+	@chmod 600 ./authelia/.authelia.env
 	@set -eu; \
 	host=$(AUTHELIA_HOST); \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.authelia-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./authelia/.authelia.env ./authelia/users_database.yml "$$host:$$stage/"; \
+	scp ./authelia/.authelia.env "$$host:$$stage/"; \
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/authelia\" && \
-		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\" && \
-		install -m 0600 \"$$stage/users_database.yml\" \"\$$HOME/.config/authelia/users_database.yml\""
-	@echo "Installed Authelia secrets and user database under ~/.config/authelia with mode 0600."
+		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\""
+	@echo "Installed Authelia secrets and LLDAP bind credentials under ~/.config/authelia with mode 0600."
 
 authelia-validate:
 	ssh $(AUTHELIA_HOST) '\
