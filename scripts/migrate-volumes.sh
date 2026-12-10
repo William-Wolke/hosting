@@ -37,7 +37,7 @@ VOLUME_MAPPINGS=(
     "etc_wireguard:wg-easy_etc_wireguard"
     # Technitium
     "technitium-config:technitium_config"
-    # Authentik (only database and redis use volumes)
+    # Retired Authentik volumes retained for historical migration tracking.
     "authentik-database:authentik_database"
     "authentik-redis:authentik_redis"
 )

@@ -46,6 +46,36 @@
 	}
 }
 
+(authelia_proxy) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100mb
+			roll_keep 5
+		}
+		format json
+	}
+
+	@local remote_ip 192.168.0.0/24 10.8.0.0/24
+
+	handle @local {
+		route {
+			crowdsec
+			forward_auth 10.89.2.1:19091 {
+				uri /api/authz/forward-auth
+				copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+			}
+			reverse_proxy {args[0]}
+		}
+	}
+
+	handle {
+		route {
+			crowdsec
+			respond "Forbidden" 403
+		}
+	}
+}
+
 # Public services protected by client certificates.
 # Place the CA certificate at /etc/caddy/client-ca.crt on the host
 (mtls_proxy) {
@@ -92,12 +122,12 @@ mealie.{$CADDY_DOMAIN} {
 
 uptime.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy uptime-kuma:3001
+	import authelia_proxy uptime-kuma:3001
 }
 
-authentik.{$CADDY_DOMAIN} {
+auth.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy authentik-server:9000
+	import private_proxy 10.89.2.1:19091
 }
 
 vaultwarden.{$CADDY_DOMAIN} {

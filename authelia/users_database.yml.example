@@ -1,0 +1,7 @@
+users:
+  william:
+    disabled: false
+    displayname: William
+    password: REPLACE_WITH_AUTHELIA_ARGON2_DIGEST
+    email: ''
+    groups: []

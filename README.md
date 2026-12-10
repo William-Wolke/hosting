@@ -18,7 +18,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 |---------|---------|--------------|
 | **Caddy** | Reverse proxy, TLS | Automatic HTTPS, simple config, built-in DuckDNS support |
 | **CrowdSec** | Security/WAF | Community-driven threat intelligence, Caddy integration |
-| **Authentik** | SSO/Identity | Self-hosted alternative to Auth0, supports OIDC/SAML |
+| **Authelia** | Authentication | Rootless Quadlet; protects Uptime Kuma with TOTP/WebAuthn |
 | **Vaultwarden** | Password manager | Lightweight Bitwarden-compatible server |
 | **WireGuard (wg-easy)** | VPN | Simple UI for WireGuard, easy client management |
 | **Technitium** | DNS server | Ad-blocking DNS for VPN clients |
@@ -46,9 +46,9 @@ Internet
      │ proxy-net (overlay)
      ▼
 ┌─────────────────────────────────┐
-│  Services (Swarm)               │
+│  Services (Swarm + Quadlet)      │
 │  mealie, vaultwarden, searxng,  │
-│  authentik, uptime-kuma, etc.   │
+│  authelia, uptime-kuma, etc.    │
 └─────────────────────────────────┘
      │
      │ host-published Prowlarr port
@@ -105,3 +105,57 @@ Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage i
 Back up the existing application data before cutover. `make gluetun-qb` first stops any legacy Compose containers that share the app data, then deploys the rootless Quadlets. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
 
 See `make help` for all commands.
+
+## Authelia authentication
+
+Authelia runs as the unprivileged `william` user in rootless Podman. It protects
+`uptime.$CADDY_DOMAIN` through Caddy forward authentication while retaining the
+existing LAN/WireGuard restriction. Its host port is bound only to the
+`proxy-net` gateway (`10.89.2.1:19091` on the host, forwarding to Authelia's
+container port `9091`), not to a public or LAN interface.
+
+Prepare the local private files:
+
+```bash
+cp authelia/.authelia.env.example authelia/.authelia.env
+cp authelia/users_database.yml.example authelia/users_database.yml
+```
+
+Set `CADDY_DOMAIN` to the same domain used by Caddy and generate three separate
+random secrets for the JWT, session, and storage encryption keys (for example,
+run `openssl rand -hex 32` separately for each). Generate a password digest
+interactively with the pinned Authelia image, then put the digest in
+`users_database.yml`:
+
+```bash
+ssh -t william@192.168.0.129 \
+  'podman run --rm -it ghcr.io/authelia/authelia:4.39.28 authelia crypto hash generate argon2'
+```
+
+Install the private files and deploy:
+
+```bash
+make authelia-env
+make authelia
+make authelia-status
+```
+
+The deployment starts Authelia and verifies its health endpoint before
+reloading Caddy. Sign in through `https://auth.$CADDY_DOMAIN`, enroll TOTP
+and/or a WebAuthn credential, and verify that the Uptime Kuma host redirects to
+Authelia and requires two-factor authentication. Only then, if single-step
+Authelia access is desired, disable Uptime Kuma's own authentication in
+**Settings → Security → Disable Auth**. Kuma's existing port remains bound to
+host loopback; do not publish it on a LAN or public interface.
+
+The Authelia SQLite database is in the rootless `authelia-data` volume. For a consistent backup of the SQLite database volume:
+
+```bash
+make authelia-backup
+```
+
+The backup script stops Authelia during export and restarts it afterward. Back
+up `~/.config/authelia` separately and securely; it contains the secrets and
+password digest. `make authentik-down` removes the retired Authentik Swarm
+stack but does not delete its old volumes. The repository no longer deploys
+Authentik or configures Mealie OIDC.
