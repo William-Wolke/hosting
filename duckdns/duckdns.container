@@ -5,7 +5,7 @@ After=network-online.target
 
 [Container]
 ContainerName=duckdns
-Image=lscr.io/linuxserver/duckdns:version-72c8259f
+Image=lscr.io/linuxserver/duckdns:version-72c8259f@sha256:dd68d23ef64cfcd08eb9677b2714ab896302e4885abe4a194d5ff141baa7b8f9
 
 Network=host
 

@@ -5,7 +5,7 @@ After=network-online.target
 
 [Container]
 ContainerName=redbot
-Image=docker.io/phasecorex/red-discordbot:latest
+Image=docker.io/phasecorex/red-discordbot:latest@sha256:25021cc0405d8a44c490086907cda3817941392ca77fa0f4a70232c576015dc5
 Volume=redbot-data.volume:/data
 Volume=/media/sambashare/music/localtracks:/media/music/localtracks
 Environment=PREFIX=!

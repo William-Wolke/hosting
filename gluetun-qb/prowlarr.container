@@ -6,7 +6,7 @@ PartOf=gluetun.service
 
 [Container]
 ContainerName=prowlarr
-Image=lscr.io/linuxserver/prowlarr:version-2.3.5.5327
+Image=lscr.io/linuxserver/prowlarr:version-2.3.5.5327@sha256:2489c6dbaf11e3a6d71aeb2e6980d04193d4af611aa7064a974851222fd41722
 Network=gluetun.container
 UserNS=container:gluetun_mullvad
 Environment=PUID=1000
