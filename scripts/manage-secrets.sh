@@ -50,7 +50,6 @@ SECRETS=(
 CONFIGS=(
     "caddyfile:caddy/conf/Caddyfile"
     "crowdsec_acquis:caddy/crowdsec/acquis.yaml"
-    "copyparty_conf:copyparty/copyparty.conf"
 )
 
 # Helper: list services that mount a config matching <base_name> or <base_name>_<hex>.

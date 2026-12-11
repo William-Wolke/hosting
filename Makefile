@@ -1,7 +1,7 @@
 # Docker Swarm Hosting Infrastructure
 # ====================================
 # Most commands use the 'envy' Docker context or deploy rootful Quadlets to the remote server.
-# gluetun-qb is managed as a rootless Podman Quadlet stack.
+# gluetun-qb, Authelia, Vaultwarden, and Copyparty use rootless Podman Quadlets.
 #
 # Initial Setup (run once):
 #   1. Configure docker context: docker context create envy --docker "host=ssh://user@host"
@@ -89,7 +89,7 @@ help:
 	@echo "  gluetun-qb-down           Stop the rootless Gluetun Quadlet stack"
 	@echo "  gluetun-qb-status         Show rootless Gluetun Quadlet and monitor status"
 	@echo "  duckdns          Dynamic DNS updater"
-	@echo "  copyparty        File sharing"
+	@echo "  copyparty        Deploy the rootless Copyparty Quadlet"
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
 	@echo "  uptime-kuma-status Show Uptime Kuma service status"
@@ -177,7 +177,6 @@ stop-compose:
 	-$(DOCKER) compose -f ./caddy/compose.yml down
 	-$(DOCKER) compose -f ./searxng/compose.yml down
 	-$(DOCKER) compose -f ./uptime-kuma/compose.yml down
-	-$(DOCKER) compose -f ./copyparty/compose.yml down
 	-$(DOCKER) compose -f ./technitium/compose.yml down
 	-$(DOCKER) compose -f ./mealie/compose.yml down
 	-$(DOCKER) compose -f ./wg-easy/compose.yml down
@@ -628,9 +627,21 @@ redbot-playlist-sync-install:
 	
 
 # File sharing
+COPYPARTY_HOST := william@192.168.0.129
+
 copyparty:
+	scp ./copyparty/copyparty.container ./copyparty/copyparty.conf $(COPYPARTY_HOST):/tmp/
+	ssh -t $(COPYPARTY_HOST) 'set -eu; \
+		install -d -m 0700 ~/.config/copyparty ~/.config/containers/systemd; \
+		sudo loginctl enable-linger william; \
+		install -m 0644 /tmp/copyparty.container ~/.config/containers/systemd/copyparty.container; \
+		install -m 0600 /tmp/copyparty.conf ~/.config/copyparty/copyparty.conf; \
+		rm -f /tmp/copyparty.container /tmp/copyparty.conf; \
+		systemctl --user daemon-reload'
 	$(DOCKER) stack rm copyparty || true
-	$(DOCKER) stack deploy -c ./copyparty/compose.yml copyparty
+	ssh -t $(COPYPARTY_HOST) '\
+		systemctl --user restart copyparty.service; \
+		systemctl --user status copyparty.service --no-pager'
 
 # =============================================================================
 # Services - Docker Compose (not Swarm compatible)

@@ -169,7 +169,7 @@ prowlarr.{$CADDY_DOMAIN} {
 
 copyparty.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy copyparty:3923
+	import private_proxy 10.89.2.1:3923
 }
 
 technitium.{$CADDY_DOMAIN} {
