@@ -273,7 +273,7 @@ goaccess-install:
 		sudo test -s /etc/caddy/.caddy.env || { echo "Missing /etc/caddy/.caddy.env - configure Caddy first"; exit 1; } && \
 		sudo mkdir -p /etc/goaccess /etc/containers/systemd && \
 		domain=$$(sudo awk -F= '\''$$1 == "CADDY_DOMAIN" { value=substr($$0, index($$0, "=") + 1); if (value !~ /^[A-Za-z0-9.-]+$$/) exit 2; print value; found=1; exit } END { if (!found) exit 1 }'\'' /etc/caddy/.caddy.env) && \
-		printf "log-format CADDY\nreal-time-html true\noutput /var/www/goaccess/index.html\naddr 0.0.0.0\nport 7890\nws-url wss://goaccess.%s\norigin https://goaccess.%s\n" "$$domain" "$$domain" | sudo install -Dm644 /dev/stdin /etc/goaccess/goaccess.conf && \
+		printf "log-format CADDY\nreal-time-html true\noutput /var/www/goaccess/index.html\naddr 0.0.0.0\nport 7890\nws-url wss://goaccess.%s:443\norigin https://goaccess.%s\n" "$$domain" "$$domain" | sudo install -Dm644 /dev/stdin /etc/goaccess/goaccess.conf && \
 		for f in goaccess.container goaccess-report.volume caddy-logs.volume proxy-net.network; do \
 			sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; \
 		done && \
