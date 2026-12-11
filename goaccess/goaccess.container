@@ -6,7 +6,7 @@ RequiresMountsFor=/etc/goaccess
 
 [Container]
 ContainerName=goaccess
-Image=docker.io/allinurl/goaccess:latest
+Image=docker.io/allinurl/goaccess:latest@sha256:40bf3814176c16ad95e18ec032f5ac0d1611f8736e4a1550961804593cb55f54
 AutoUpdate=registry
 User=1000:1000
 DropCapability=all

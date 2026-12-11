@@ -5,7 +5,7 @@ After=network-online.target
 
 [Container]
 ContainerName=lldap
-Image=docker.io/lldap/lldap:stable-debian
+Image=docker.io/lldap/lldap:stable-debian@sha256:b366578678c8c11c3ed74c83384ddbde0c9b9e38b5c36b949eb0fe1084039451
 Environment=UID=1000
 Environment=GID=1000
 EnvironmentFile=%h/.config/lldap/.lldap.env

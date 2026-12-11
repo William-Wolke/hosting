@@ -6,7 +6,7 @@ RequiresMountsFor=/etc/vaultls
 
 [Container]
 ContainerName=vaultls
-Image=ghcr.io/7ritn/vaultls:latest
+Image=ghcr.io/7ritn/vaultls:latest@sha256:fc8ea1491626974973678294ef964c47aafaa22a67e20e1f1c6b88725f3a99f7
 AutoUpdate=registry
 
 Network=proxy-net.network
