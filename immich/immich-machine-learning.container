@@ -5,7 +5,7 @@ After=network-online.target
 
 [Container]
 ContainerName=immich-machine-learning
-Image=ghcr.io/immich-app/immich-machine-learning:v3.3.3
+Image=ghcr.io/immich-app/immich-machine-learning:v3.4.2
 AutoUpdate=registry
 Network=immich.network
 Volume=immich-model-cache.volume:/cache
