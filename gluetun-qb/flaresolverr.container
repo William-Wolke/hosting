@@ -6,7 +6,7 @@ PartOf=gluetun.service
 
 [Container]
 ContainerName=flaresolverr
-Image=ghcr.io/flaresolverr/flaresolverr:v3.4.6
+Image=ghcr.io/flaresolverr/flaresolverr:v3.5.2
 Network=gluetun.container
 Environment=LOG_LEVEL=info
 Environment=LOG_HTML=false
