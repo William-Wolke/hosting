@@ -10,7 +10,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 - Rolling updates and health-check-based deployments
 - Single-node setup today, easy to scale later if needed
 
-**Rootless Quadlet services:** Redbot and `gluetun-qb` run in Podman user services. Gluetun's shared network namespace is why `gluetun-qb` uses Quadlets rather than Docker Swarm.
+**Rootless Quadlet services:** DuckDNS, Redbot, and `gluetun-qb` run in Podman user services. Gluetun's shared network namespace is why `gluetun-qb` uses Quadlets rather than Docker Swarm.
 
 ## Services
 
@@ -31,7 +31,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 | **Prowlarr** | Indexer manager | Manages torrent indexers for *arr apps |
 | **Gluetun** | VPN client | Routes container traffic through Mullvad VPN |
 | **Red-DiscordBot** | Discord bot | Modular Python bot |
-| **DuckDNS** | Dynamic DNS | Free DDNS, updates IP automatically |
+| **DuckDNS** | Dynamic DNS | Rootless Quadlet; updates IP automatically |
 
 ## Network Architecture
 
@@ -84,6 +84,14 @@ make gluetun-qb-env
 cp gluetun-qb/.uptime-kuma-push.env.example gluetun-qb/.uptime-kuma-push.env
 make gluetun-qb-monitor-env
 
+# Prepare DuckDNS credentials, then install and deploy the user Quadlet
+cp duckdns/.duckdns.env.example duckdns/.duckdns.env
+make duckdns-env
+make duckdns
+make duckdns-status
+# Stop the user service when needed
+make duckdns-down
+
 # Deploy rootless Quadlets (this stops the legacy Compose stack first)
 make gluetun-qb
 # Apply the Prowlarr reverse-proxy upstream change
@@ -110,6 +118,8 @@ make gluetun-qb-down
 The deployment uses the `william` user's systemd manager and requires user lingering. Gluetun credentials are installed at `~/.config/gluetun-qb/.env` with mode `0600`; keep the local `gluetun-qb/.env` out of version control. The Quadlet units preserve the existing bind mounts and published ports. Gluetun allows the published application ports through its default interface while retaining its VPN routing and kill-switch. Prowlarr is routed through `192.168.0.129:9696` because rootless Podman cannot join Caddy's rootful `proxy-net`; keep the host firewall and exposed ports consistent with the existing access policy.
 
 Redbot runs as a rootless user service for `william`. Store its token in the ignored `redbot/.redbot.env` file and use `make redbot-env` to install it as `~/.config/redbot/redbot.env` with mode `0600`. `make redbot` stages the Quadlet without stopping a running Swarm bot; after verifying the staged unit, `make redbot-swarm-remove` stops the Swarm task, creates and verifies a compressed backup under `/mnt/storage-box-1/backups/redbot/`, removes the Swarm stack, imports that backup into the labeled rootless Podman volume, and starts the user service. The backup filesystem must be mounted and writable before cutover. The rootful nightly Podman backup job does not include rootless volumes, so this is a one-time migration backup; the original Docker volume and Swarm secret remain available for rollback.
+
+DuckDNS runs as a `william` user service and reads `SUBDOMAINS` and `TOKEN` from the ignored `duckdns/.duckdns.env`, installed at `~/.config/duckdns/.duckdns.env` with mode `0600`. `make duckdns` retires the old rootful system Quadlet during cutover. DuckDNS has no persistent volume, so it has no data volume to add to the default labeled-volume backup job.
 
 ## Gluetun and application monitoring
 

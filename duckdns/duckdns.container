@@ -2,7 +2,6 @@
 Description=DuckDNS dynamic DNS updater
 Wants=network-online.target
 After=network-online.target
-RequiresMountsFor=/etc/duckdns
 
 [Container]
 ContainerName=duckdns
@@ -13,7 +12,7 @@ Network=host
 Environment=TZ=CET
 Environment=UPDATE_IP=ipv4
 Environment=LOG_FILE=false
-EnvironmentFile=/etc/duckdns/.duckdns.env
+EnvironmentFile=%h/.config/duckdns/.duckdns.env
 
 LogDriver=journald
 
@@ -23,4 +22,4 @@ RestartSec=5
 TimeoutStartSec=300
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

@@ -1,7 +1,7 @@
 # Docker Swarm Hosting Infrastructure
 # ====================================
 # Most commands use the 'envy' Docker context or deploy rootful Quadlets to the remote server.
-# gluetun-qb, Authelia, Vaultwarden, and Copyparty use rootless Podman Quadlets.
+# gluetun-qb, Authelia, Vaultwarden, Copyparty, and DuckDNS use rootless Podman Quadlets.
 #
 # Initial Setup (run once):
 #   1. Configure docker context: docker context create envy --docker "host=ssh://user@host"
@@ -35,7 +35,7 @@ DOCKER := docker --context envy
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
-	duckdns duckdns-env duckdns-status lldap lldap-env lldap-status lldap-down \
+	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
 	authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
 	
 # =============================================================================
@@ -88,7 +88,10 @@ help:
 	@echo "  gluetun-qb-monitor-env    Upload the Uptime Kuma Push URL for VPN monitoring"
 	@echo "  gluetun-qb-down           Stop the rootless Gluetun Quadlet stack"
 	@echo "  gluetun-qb-status         Show rootless Gluetun Quadlet and monitor status"
-	@echo "  duckdns          Dynamic DNS updater"
+	@echo "  duckdns          Deploy DuckDNS as a rootless user Quadlet"
+	@echo "  duckdns-env      Install DuckDNS credentials for william's user service"
+	@echo "  duckdns-status   Show DuckDNS user service status"
+	@echo "  duckdns-down     Stop the DuckDNS user service"
 	@echo "  copyparty        Deploy the rootless Copyparty Quadlet"
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
@@ -928,38 +931,50 @@ wg-easy-status:
 	'
 
 # Dynamic DNS updater
-# Dynamic DNS updater (Podman Quadlet)
+DUCKDNS_HOST := william@192.168.0.129
+
 duckdns:
-	scp ./duckdns/duckdns.container william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/duckdns/.duckdns.env || { echo "Missing /etc/duckdns/.duckdns.env - run make duckdns-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd && \
-		sudo install -Dm644 /tmp/duckdns.container /etc/containers/systemd/duckdns.container && \
+	@test -s ./duckdns/.duckdns.env || { echo "Missing ./duckdns/.duckdns.env - copy duckdns/.duckdns.env.example and configure it"; exit 1; }
+	scp ./duckdns/duckdns.container $(DUCKDNS_HOST):/tmp/
+	ssh -t $(DUCKDNS_HOST) '\
+		test -s "$$HOME/.config/duckdns/.duckdns.env" || { echo "Missing ~/.config/duckdns/.duckdns.env - run make duckdns-env first"; exit 1; } && \
+		install -d -m 0700 "$$HOME/.config/duckdns" "$$HOME/.config/containers/systemd" && \
+		install -m 0644 /tmp/duckdns.container "$$HOME/.config/containers/systemd/duckdns.container" && \
 		rm -f /tmp/duckdns.container && \
+		sudo loginctl enable-linger william && \
+		systemctl --user daemon-reload && \
+		if sudo systemctl cat duckdns.service >/dev/null 2>&1; then sudo systemctl disable --now duckdns.service; fi && \
+		sudo rm -f /etc/containers/systemd/duckdns.container && \
 		sudo systemctl daemon-reload && \
-		sudo systemctl restart duckdns.service && \
-		sudo systemctl status duckdns.service --no-pager \
+		systemctl --user restart duckdns.service && \
+		systemctl --user status duckdns.service --no-pager \
 	'
 
 duckdns-env:
-	@test -s ./duckdns/.duckdns.env || { echo "Missing or empty duckdns/.duckdns.env (see duckdns/duckdns.env.example)"; exit 1; }
+	@test -s ./duckdns/.duckdns.env || { echo "Missing or empty duckdns/.duckdns.env (copy duckdns/.duckdns.env.example)"; exit 1; }
+	@grep -q '^SUBDOMAINS=.' ./duckdns/.duckdns.env || { echo "Set SUBDOMAINS in ./duckdns/.duckdns.env"; exit 1; }
+	@grep -q '^TOKEN=.' ./duckdns/.duckdns.env || { echo "Set TOKEN in ./duckdns/.duckdns.env"; exit 1; }
+	@! grep -q 'REPLACE_ME' ./duckdns/.duckdns.env || { echo "Replace REPLACE_ME in ./duckdns/.duckdns.env"; exit 1; }
 	@chmod 600 ./duckdns/.duckdns.env
 	@set -eu; \
-	host=william@192.168.0.129; \
+	host=$(DUCKDNS_HOST); \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.duckdns-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
 	scp ./duckdns/.duckdns.env "$$host:$$stage/.duckdns.env"; \
-	ssh -t "$$host" "sudo install -d -m 0755 /etc/duckdns && \
-		sudo install -o root -g root -m 0600 \
-		'$$stage/.duckdns.env' /etc/duckdns/.duckdns.env"
-	@echo "Uploaded /etc/duckdns/.duckdns.env"
+	ssh -t "$$host" "install -d -m 0700 \"\$$HOME/.config/duckdns\" && \
+		install -m 0600 \
+		'$$stage/.duckdns.env' \"\$$HOME/.config/duckdns/.duckdns.env\""
+	@echo "Uploaded ~/.config/duckdns/.duckdns.env with mode 0600."
 	@echo "Run 'make duckdns' to recreate the container with the new values."
 
 duckdns-status:
-	ssh -t william@192.168.0.129 '\
-		sudo systemctl status duckdns.service --no-pager && \
-		sudo podman ps --filter name=duckdns \
+	ssh -t $(DUCKDNS_HOST) '\
+		systemctl --user status duckdns.service --no-pager && \
+		podman ps --filter name=duckdns \
 	'
+
+duckdns-down:
+	ssh $(DUCKDNS_HOST) 'systemctl --user stop duckdns.service'
 
 # Uptime Kuma
 
