@@ -1,0 +1,93 @@
+# Loads default set of integrations. Do not remove.
+default_config:
+
+# Load frontend themes from the themes folder
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+template:
+  - trigger:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+    action:
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: 01M9RKK2N2GAEETK3T2GSV0MHJ
+          date: "{{ now().strftime('%Y-%m-%d') }}"
+          areas: SE3
+          currency: SEK
+        response_variable: today_prices
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: DITT_CONFIG_ENTRY_ID
+          date: "{{ (now() + timedelta(days=1)).strftime('%Y-%m-%d') }}"
+          areas: SE3
+          currency: SEK
+        response_variable: tomorrow_prices
+    sensor:
+      - name: "Nord Pool SE3 Kvartpriser"
+        unique_id: nordpool_se3_kvartpriser
+        unit_of_measurement: "SEK/kWh"
+        state: "{{ states('sensor.nord_pool_se3_current_price') }}"
+        attributes:
+          raw_today: "{{ today_prices['SE3'] }}"
+          raw_tomorrow: "{{ tomorrow_prices['SE3'] | default([]) }}"
+
+type: custom:apexcharts-card
+graph_span: 48h
+span:
+  start: day
+now:
+  show: true
+  color: "#000000"
+  label: Nu
+header:
+  show: true
+  title: Spotpris SE3 (2 dagar)
+  show_states: true
+  colorize_states: true
+experimental:
+  color_threshold: true
+yaxis:
+  - min: 0
+    decimals: 0
+    apex_config:
+      title:
+        text: öre/kWh
+apex_config:
+  stroke:
+    width: 3
+    curve: stepline
+  fill:
+    type: gradient
+    gradient:
+      shadeIntensity: 1
+      opacityFrom: 0.45
+      opacityTo: 0.05
+series:
+  - entity: sensor.nord_pool_se3_kvartpriser
+    name: Elpris
+    unit: öre/kWh
+    float_precision: 0
+    color_threshold:
+      - value: 0
+        color: "#1b8a6b"
+      - value: 150
+        color: "#3b6ea5"
+      - value: 250
+        color: "#8e44ad"
+      - value: 320
+        color: "#d63031"
+    data_generator: |
+      const today = entity.attributes.raw_today || [];
+      const tomorrow = entity.attributes.raw_tomorrow || [];
+      return [...today, ...tomorrow].map((entry) => {
+        return [new Date(entry.start).getTime(), entry.value * 100];
+      });
+

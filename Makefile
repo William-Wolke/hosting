@@ -729,9 +729,10 @@ gluetun-qb-monitor-env:
 # =============================================================================
 
 homeassistant:
-	scp ./homeassistant/homeassistant.container ./homeassistant/homeassistant-config.volume \
+	scp ./homeassistant/homeassistant.container ./homeassistant/homeassistant-config.volume ./homeassistant/configuration.yaml \
 		william@192.168.0.129:/tmp/
 	ssh -t william@192.168.0.129 '\
+		sudo install -Dm644 /tmp/configuration.yaml /etc/homeassistant/configuration.yaml && \
 		sudo install -Dm644 /tmp/homeassistant.container /etc/containers/systemd/homeassistant.container && \
 		sudo install -Dm644 /tmp/homeassistant-config.volume /etc/containers/systemd/homeassistant-config.volume && \
 		sudo systemctl daemon-reload && \
