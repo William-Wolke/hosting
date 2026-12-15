@@ -5,7 +5,7 @@ After=network-online.target
 
 [Container]
 ContainerName=copyparty
-Image=docker.io/copyparty/ac:1.20.0
+Image=docker.io/copyparty/ac:1.20.29
 UserNS=keep-id
 User=1000:1000
 PublishPort=10.89.2.1:3923:3923
