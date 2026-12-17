@@ -35,7 +35,15 @@ template:
         unique_id: nordpool_se3_kvartpriser
         unit_of_measurement: "SEK/kWh"
         state: "{{ states('sensor.nord_pool_se3_current_price') }}"
+
+      - name: "Nord Pool SE3 Kvartpriser Idag"
+        unique_id: nordpool_se3_kvartpriser_raw_today
+        state: "{{ today_prices['SE3'] | count }}"
         attributes:
           raw_today: "{{ today_prices['SE3'] }}"
-          raw_tomorrow: "{{ tomorrow_prices['SE3'] | default([]) }}"
 
+      - name: "Nord Pool SE3 Kvartpriser Imorgon"
+        unique_id: nordpool_se3_kvartpriser_raw_tomorrow
+        state: "{{ tomorrow_prices['SE3'] | default([]) | count }}"
+        attributes:
+          raw_tomorrow: "{{ tomorrow_prices['SE3'] | default([]) }}"
