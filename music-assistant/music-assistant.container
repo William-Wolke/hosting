@@ -6,7 +6,7 @@ After=network-online.target
 
 [Container]
 ContainerName=music-assistant
-Image=ghcr.io/music-assistant/server:2.10.8
+Image=ghcr.io/music-assistant/server:2.11.0
 Network=host
 
 Volume=music-assistant-data.volume:/data
