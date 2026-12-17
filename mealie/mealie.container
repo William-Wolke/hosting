@@ -6,7 +6,7 @@ RequiresMountsFor=/etc/mealie
 
 [Container]
 ContainerName=mealie
-Image=ghcr.io/mealie-recipes/mealie:v2.8.0
+Image=ghcr.io/mealie-recipes/mealie:v3.33.0
 AutoUpdate=registry
 
 Network=proxy-net.network
