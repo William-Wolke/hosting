@@ -174,8 +174,9 @@ prowlarr.{$CADDY_DOMAIN} {
 
 qb.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy 192.168.0.129:6011
+	import authelia_proxy 10.89.2.1:6011
 }
+
 copyparty.{$CADDY_DOMAIN} {
 	import tls_dns
 	import private_proxy 10.89.2.1:3923

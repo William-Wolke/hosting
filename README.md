@@ -127,7 +127,7 @@ Create a **Push** monitor in Uptime Kuma named `Gluetun Mullvad egress`, with a 
 
 The rootless user timer runs a Mullvad health/egress check every minute and reports its result to that Push monitor. If Gluetun is unhealthy or the Mullvad egress response cannot be verified, the timer stops qBittorrent, Prowlarr, and FlareSolverr. A later successful check starts them again. The apps also bind their systemd lifecycle to Gluetun, while Gluetun's own firewall remains the immediate network kill switch between checks. `make gluetun-qb-status` shows the timer, last monitor run, and container units; use `journalctl --user -u gluetun-qb-vpn-monitor.service` for check details.
 
-Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://192.168.0.129:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
+Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://10.89.2.1:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
 
 Back up the existing application data before cutover. `make gluetun-qb` first stops any legacy Compose containers that share the app data, then deploys the rootless Quadlets. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
 
@@ -211,6 +211,23 @@ authentication. Only then, if single-step Authelia access is desired, disable
 Kuma's own authentication in **Settings → Security → Disable Auth**. Kuma's
 existing port remains bound to host loopback; do not publish it on a LAN or
 public interface.
+
+### qBittorrent forward authentication
+
+`qb.$CADDY_DOMAIN` is protected by Authelia `forward_auth` using the
+`two_factor` policy and restricted to members of the `qbittorrent-users` LLDAP
+group (LAN and WireGuard clients only). Create the `qbittorrent-users` group in
+LLDAP and add authorized users to it.
+
+Gluetun publishes port `6011` only on the `proxy-net` gateway
+(`10.89.2.1:6011:6011`) so LAN clients cannot bypass Authelia directly. Prowlarr
+connects over `localhost:6011` inside the shared Gluetun network namespace, and
+Uptime Kuma monitors `http://10.89.2.1:6011/`. In qBittorrent's WebUI settings
+(`[WebUI]` section in qBittorrent 5.3+), `LocalHostAuth` is disabled for
+Prowlarr, reverse proxy support trusts Caddy (`10.89.2.10`), and
+`AuthSubnetWhitelist` bypasses the local login prompt for
+`192.168.0.0/24` and `10.8.0.0/24` so authorized users land directly in
+VueTorrent after signing into Authelia.
 
 ### Mealie OIDC authentication
 

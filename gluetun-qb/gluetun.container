@@ -22,7 +22,7 @@ Environment=SERVER_CITIES=stockholm
 Environment=FIREWALL_INPUT_PORTS=6881,6011,9696,8191
 PublishPort=6081:6881
 PublishPort=6081:6881/udp
-PublishPort=6011:6011
+PublishPort=10.89.2.1:6011:6011
 PublishPort=9696:9696
 PublishPort=8191:8191
 Volume=/home/william/Documents/hosting/gluetun-vpn/volume:/gluetun:Z

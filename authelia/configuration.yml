@@ -28,6 +28,10 @@ access_control:
       policy: one_factor
     - domain: 'uptime.__CADDY_DOMAIN__'
       policy: two_factor
+    - domain: 'qb.__CADDY_DOMAIN__'
+      policy: two_factor
+      subject:
+        - 'group:qbittorrent-users'
 
 identity_providers:
   oidc:
