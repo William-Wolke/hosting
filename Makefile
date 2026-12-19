@@ -355,6 +355,7 @@ lldap:
 		sudo loginctl enable-linger william && \
 		systemctl --user daemon-reload && \
 		systemctl --user restart lldap.service'
+	$(MAKE) caddy-reload
 
 lldap-env:
 	@test -s ./lldap/.lldap.env || { echo "Missing ./lldap/.lldap.env (copy .lldap.env.example and set the base DN and secrets)"; exit 1; }
@@ -444,6 +445,11 @@ authelia-env: authelia-secret-check
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER in ./authelia/.authelia.env"; exit 1; }
 	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_NOTIFIER_SMTP_ADDRESS=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_ADDRESS in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_NOTIFIER_SMTP_USERNAME=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_USERNAME in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_NOTIFIER_SMTP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_NOTIFIER_SMTP_SENDER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_SENDER in ./authelia/.authelia.env"; exit 1; }
+	@grep -q '^AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS in ./authelia/.authelia.env"; exit 1; }
 	@! grep -q '^AUTHELIA_JWT_SECRET=' ./authelia/.authelia.env || { echo "Rename AUTHELIA_JWT_SECRET to AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET"; exit 1; }
 	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
 	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash

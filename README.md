@@ -141,10 +141,13 @@ See `make help` for all commands.
 
 LLDAP runs as a `william` user Quadlet with a persistent data volume. Its LDAP
 port is available only on the private Podman network shared with Authelia; the
-web UI is bound to host loopback only. No Caddy route is configured.
+web UI is bound to the `proxy-net` gateway (`10.89.2.1:17170`) and served
+through Caddy at `https://lldap.<CADDY_DOMAIN>` (LAN and WireGuard only, using
+LLDAP's own login).
 
 Create the private environment file and set a base DN plus three independent
-random secrets (for example, generate each secret with `openssl rand -hex 32`):
+random secrets (for example, generate each secret with `openssl rand -hex 32`).
+Optionally set `LLDAP_HTTP_URL=https://lldap.<CADDY_DOMAIN>`:
 
 ```bash
 cp lldap/.lldap.env.example lldap/.lldap.env
@@ -152,16 +155,15 @@ make lldap-env
 make lldap
 ```
 
-Open the admin UI through an SSH tunnel:
-
-```bash
-ssh -L 17170:127.0.0.1:17170 william@192.168.0.129
-```
-
-Then browse to `http://127.0.0.1:17170` and sign in as `admin` using the
-`LLDAP_LDAP_USER_PASS` value. Add your users, including `william`, and create
-an `authelia` service user with the `lldap_strict_readonly` permission. Keep
-its DN and password for Authelia's environment file.
+Browse to `https://lldap.<CADDY_DOMAIN>` from LAN or WireGuard (or, as an
+emergency fallback, tunnel directly with
+`ssh -L 17170:10.89.2.1:17170 william@192.168.0.129` and open
+`http://127.0.0.1:17170`). Sign in as `admin` using the `LLDAP_LDAP_USER_PASS`
+value. Keep `admin` as the only member of `lldap_admin`. Add your users,
+including `william`, and create an `authelia` service user with the
+`lldap_password_manager` permission (required for self-service password changes
+and resets; it cannot modify `lldap_admin` accounts). Keep its DN and password
+for Authelia's environment file.
 
 ## Authelia authentication
 
@@ -181,7 +183,10 @@ Set `CADDY_DOMAIN` to the same domain used by Caddy, generate three separate
 random secrets for Authelia's JWT, session, and storage encryption keys, and
 set the LDAP base DN, service user's full DN, and password. The LDAP base DN
 must match `LLDAP_LDAP_BASE_DN` in `lldap/.lldap.env`. Authelia uses the
-read-only LLDAP service account; password change and reset are disabled. Also
+`lldap_password_manager` LLDAP service account with self-service password
+change, password reset, and 2FA enrollment enabled via SMTP. Set the five
+`AUTHELIA_NOTIFIER_SMTP_*` variables (for example, a dedicated Gmail account
+with an App Password using `submission://smtp.gmail.com:587`). Also
 set `AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET` to a separate random secret
 and save the Mealie client-secret hash generated in the section below to
 `authelia/.mealie-client-secret.hash`. The Mealie signing key is generated on
@@ -271,8 +276,15 @@ The Authelia SQLite database is in the rootless `authelia-data` volume. For a co
 make authelia-backup
 ```
 
-The backup script stops Authelia during export and restarts it afterward. Back
-up `~/.config/authelia` and `~/.config/lldap` separately and securely; they
+The backup script stops Authelia during export and restarts it afterward. If a
+user ever loses all of their 2FA devices, an admin can clear them with:
+
+```bash
+podman exec authelia authelia storage user totp delete <username>
+podman exec authelia authelia storage user webauthn delete <username>
+```
+
+Back up `~/.config/authelia` and `~/.config/lldap` separately and securely; they
 contain secrets and configuration. Back up the `lldap-data` volume as well.
 `make authentik-down` removes the retired Authentik Swarm stack but does not
 delete its old volumes. The repository no longer deploys Authentik.

@@ -157,6 +157,11 @@ auth.{$CADDY_DOMAIN} {
 	import authelia_private_proxy 10.89.2.1:19091
 }
 
+lldap.{$CADDY_DOMAIN} {
+	import tls_dns
+	import private_proxy 10.89.2.1:17170
+}
+
 vaultwarden.{$CADDY_DOMAIN} {
 	import tls_dns
 	import private_proxy 192.168.0.129:8070

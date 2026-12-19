@@ -10,9 +10,16 @@ authentication_backend:
     implementation: lldap
     address: 'ldap://lldap:3890'
   password_reset:
-    disable: true
+    disable: false
   password_change:
-    disable: true
+    disable: false
+
+identity_validation:
+  elevated_session:
+    code_lifespan: '5 minutes'
+    elevation_lifespan: '10 minutes'
+    require_second_factor: true
+    skip_second_factor: false
 
 access_control:
   default_policy: deny
@@ -20,7 +27,7 @@ access_control:
     - domain: 'auth.__CADDY_DOMAIN__'
       policy: one_factor
     - domain: 'uptime.__CADDY_DOMAIN__'
-      policy: one_factor
+      policy: two_factor
 
 identity_providers:
   oidc:
@@ -66,8 +73,13 @@ storage:
     path: /data/db.sqlite3
 
 notifier:
-  filesystem:
-    filename: /data/notification.txt
+  disable_startup_check: false
+  smtp:
+    timeout: '5s'
+    identifier: '__CADDY_DOMAIN__'
+    subject: '[Authelia] {title}'
+    disable_require_tls: false
+    disable_starttls: false
 
 totp:
   issuer: '__CADDY_DOMAIN__'
