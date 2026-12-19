@@ -182,9 +182,14 @@ technitium.{$CADDY_DOMAIN} {
 	import private_proxy dns-server:5380
 }
 
+
+# Public services
 homeassistant.{$CADDY_DOMAIN} {
 	import tls_dns
-	reverse_proxy homeassistant:8123
+	route {
+		crowdsec
+		reverse_proxy homeassistant:8123
+	}
 }
 
 immich.{$CADDY_DOMAIN} {
