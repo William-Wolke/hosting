@@ -1,6 +1,24 @@
 # Loads default set of integrations. Do not remove.
 default_config:
 
+http:
+  use_x_forwarded_for: true
+  trusted_proxies:
+    - 10.89.2.10
+
+auth_oidc:
+  client_id: homeassistant
+  discovery_url: https://auth.__CADDY_DOMAIN__/.well-known/openid-configuration
+  display_name: Authelia
+  roles:
+    admin: homeassistant-admins
+    user: homeassistant-users
+  claims:
+    username: preferred_username
+  features:
+    automatic_user_linking: true
+    require_existing_user: true
+
 # Load frontend themes from the themes folder
 frontend:
   themes: !include_dir_merge_named themes

@@ -735,16 +735,26 @@ gluetun-qb-monitor-env:
 # =============================================================================
 
 homeassistant:
-	scp ./homeassistant/homeassistant.container ./homeassistant/homeassistant-config.volume ./homeassistant/configuration.yaml \
+	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - set CADDY_DOMAIN before deploying Home Assistant"; exit 1; }
+	@set -eu; \
+	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
+	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
+	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
+	sed "s/__CADDY_DOMAIN__/$$domain/g" ./homeassistant/configuration.yaml > /tmp/homeassistant-configuration.yaml; \
+	sed "s/__CADDY_DOMAIN__/$$domain/g" ./homeassistant/homeassistant.container > /tmp/homeassistant.container; \
+	scp /tmp/homeassistant.container ./homeassistant/homeassistant-config.volume /tmp/homeassistant-configuration.yaml \
 		william@192.168.0.129:/tmp/
 	ssh -t william@192.168.0.129 '\
-		sudo install -Dm644 /tmp/configuration.yaml /etc/homeassistant/configuration.yaml && \
+		sudo podman exec homeassistant test -f /config/custom_components/auth_oidc/manifest.json || { echo "Install OpenID Connect from HACS and restart Home Assistant before deploying this configuration"; exit 1; }; \
+		sudo install -Dm644 /tmp/homeassistant-configuration.yaml /etc/homeassistant/configuration.yaml && \
 		sudo install -Dm644 /tmp/homeassistant.container /etc/containers/systemd/homeassistant.container && \
 		sudo install -Dm644 /tmp/homeassistant-config.volume /etc/containers/systemd/homeassistant-config.volume && \
 		sudo systemctl daemon-reload && \
 		sudo systemctl restart homeassistant.service && \
-		sudo systemctl status homeassistant.service --no-pager \
+		sudo systemctl status homeassistant.service --no-pager && \
+		rm -f /tmp/homeassistant-configuration.yaml /tmp/homeassistant.container \
 	'
+	@rm -f /tmp/homeassistant-configuration.yaml /tmp/homeassistant.container
 
 coredns:
 	scp ./coredns/podman-dns.network \

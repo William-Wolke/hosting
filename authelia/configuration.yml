@@ -35,12 +35,30 @@ access_control:
 
 identity_providers:
   oidc:
+    authorization_policies:
+      homeassistant:
+        default_policy: 'deny'
+        rules:
+          - policy: 'two_factor'
+            subject: 'group:homeassistant-users'
     jwks:
       - algorithm: 'RS256'
         use: 'sig'
         key: |
           {{- fileContent "/config/oidc-private.pem" | nindent 10 }}
     clients:
+      - client_id: 'homeassistant'
+        client_name: 'Home Assistant'
+        public: true
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        authorization_policy: 'homeassistant'
+        redirect_uris:
+          - 'https://homeassistant.__CADDY_DOMAIN__/auth/oidc/callback'
+        scopes:
+          - 'openid'
+          - 'profile'
+          - 'groups'
       - client_id: 'mealie'
         client_name: 'Mealie'
         client_secret: '{{ fileContent "/config/mealie-client-secret.hash" | trim }}'

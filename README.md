@@ -287,6 +287,44 @@ URLs use HTTPS. Verify that authorized users can sign in through OIDC, OIDC
 sign-in is rejected for users outside the configured LLDAP group, admins receive
 the Mealie admin role, and the local login option still works.
 
+### Home Assistant OIDC authentication
+
+Home Assistant uses the HACS **OpenID Connect** integration
+([hass-oidc-auth](https://github.com/christiaangoossens/hass-oidc-auth)) with
+Authelia as its OIDC provider. HACS is already enabled in Home Assistant. In
+HACS, install **OpenID Connect** from the default repositories and restart
+Home Assistant before deploying the YAML configuration.
+
+Create the `homeassistant-users` and `homeassistant-admins` groups in LLDAP.
+Add every authorized user to `homeassistant-users`; add HA administrators to
+both groups. The Authelia client authorization policy denies users outside
+`homeassistant-users` and requires two-factor authentication for members.
+The OIDC groups claim maps `homeassistant-admins` to HA administrators and
+`homeassistant-users` to regular users.
+
+The Home Assistant client is a public OIDC client protected by PKCE, so it has
+no client secret. Its callback is
+`https://homeassistant.<CADDY_DOMAIN>/auth/oidc/callback`. The HA config trusts
+Caddy at `10.89.2.10` for forwarded request headers. The HA container also
+resolves `auth.<CADDY_DOMAIN>` to Caddy's internal address, so it can reach the
+HTTPS discovery document through `proxy-net` without public DNS hairpinning.
+Restart/redeploy Authelia and Home Assistant after installing the HACS
+integration and applying config:
+
+```bash
+make authelia
+make homeassistant
+```
+
+The OpenID Connect integration keeps Home Assistant's local login available
+as a recovery path. That local login does not pass through Authelia, so it
+does not enforce Authelia 2FA; use it only for recovery. OIDC-created users
+are separate from existing HA users by default, so do not enable automatic
+username linking without reviewing the integration's account-linking
+implications. Verify that an enrolled member of `homeassistant-users` can
+complete 2FA and sign in, a non-member is denied, and a member of
+`homeassistant-admins` receives the HA administrator role.
+
 The Authelia SQLite database is in the rootless `authelia-data` volume. For a consistent backup of the SQLite database volume:
 
 ```bash
