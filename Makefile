@@ -36,7 +36,7 @@ DOCKER := docker --context envy
 	mealie mealie-env mealie-migrate mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
 	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
-	authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
+	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
 	
 # =============================================================================
 # Help
@@ -97,6 +97,7 @@ help:
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
 	@echo "  uptime-kuma-status Show Uptime Kuma service status"
 	@echo "  authelia         Deploy the rootless Authelia Quadlet and reload Caddy"
+	@echo "  prowlarr-authelia Apply the Prowlarr Authelia policy and Caddy route"
 	@echo "  authelia-env     Install Authelia secrets and LLDAP bind credentials"
 	@echo "  authelia-validate Validate the remote Authelia configuration"
 	@echo "  authelia-status  Show Authelia unit and host-port health"
@@ -383,7 +384,7 @@ lldap-status:
 lldap-down:
 	ssh $(AUTHELIA_HOST) 'systemctl --user stop lldap.service'
 
-# Install and start the rootless Authelia container, then apply its Caddy routes.
+# Install and start rootless Authelia, then apply its Caddy routes and policies.
 AUTHELIA_UNITS := authelia.container authelia-data.volume
 authelia: authelia-secret-check
 	scp $(addprefix ./authelia/,$(AUTHELIA_UNITS)) \
@@ -433,6 +434,9 @@ authelia: authelia-secret-check
 		fi; \
 		}'
 	$(MAKE) caddy-reload
+
+# Apply Authelia and Caddy configuration for Prowlarr forward authentication.
+prowlarr-authelia: authelia
 
 authelia-env: authelia-secret-check
 	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env (copy .authelia.env.example and set the domain and secrets)"; exit 1; }
@@ -521,7 +525,6 @@ vaultwarden:
 		install -m 0755 /tmp/restore.sh ~/.local/bin/vaultwarden-restore.sh; \
 		install -m 0644 /tmp/vaultwarden-backup.service ~/.config/systemd/user/vaultwarden-backup.service; \
 		install -m 0644 /tmp/vaultwarden-backup.timer ~/.config/systemd/user/vaultwarden-backup.timer; \
-		sudo loginctl enable-linger william; \
 		systemctl --user daemon-reload; \
 		systemctl --user restart vaultwarden.service; \
 		systemctl --user enable --now vaultwarden-backup.timer; \
@@ -550,7 +553,6 @@ vaultwarden-backup-install:
 		install -m 0755 /tmp/restore.sh ~/.local/bin/vaultwarden-restore.sh && \
 		install -m 0644 /tmp/vaultwarden-backup.service ~/.config/systemd/user/vaultwarden-backup.service && \
 		install -m 0644 /tmp/vaultwarden-backup.timer ~/.config/systemd/user/vaultwarden-backup.timer && \
-		sudo loginctl enable-linger william && \
 		systemctl --user daemon-reload && systemctl --user enable --now vaultwarden-backup.timer && \
 		rm -f /tmp/backup.sh /tmp/restore.sh /tmp/vaultwarden-backup.service /tmp/vaultwarden-backup.timer'
 
@@ -577,7 +579,6 @@ redbot:
 		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
 		install -m 0644 /tmp/redbot.container /tmp/redbot-data.volume "$$HOME/.config/containers/systemd/" && \
 		rm -f /tmp/redbot.container /tmp/redbot-data.volume && \
-		sudo loginctl enable-linger william && \
 		podman pull docker.io/phasecorex/red-discordbot && \
 		systemctl --user daemon-reload && \
 		systemctl --user cat redbot.service >/dev/null'
@@ -642,7 +643,6 @@ copyparty:
 	scp ./copyparty/copyparty.container ./copyparty/copyparty.conf $(COPYPARTY_HOST):/tmp/
 	ssh -t $(COPYPARTY_HOST) 'set -eu; \
 		install -d -m 0700 ~/.config/copyparty ~/.config/containers/systemd; \
-		sudo loginctl enable-linger william; \
 		install -m 0644 /tmp/copyparty.container ~/.config/containers/systemd/copyparty.container; \
 		install -m 0600 /tmp/copyparty.conf ~/.config/copyparty/copyparty.conf; \
 		rm -f /tmp/copyparty.container /tmp/copyparty.conf; \

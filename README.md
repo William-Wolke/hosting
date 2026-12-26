@@ -229,6 +229,15 @@ Prowlarr, reverse proxy support trusts Caddy (`10.89.2.10`), and
 `192.168.0.0/24` and `10.8.0.0/24` so authorized users land directly in
 VueTorrent after signing into Authelia.
 
+### Prowlarr forward authentication
+
+`prowlarr.$CADDY_DOMAIN` is protected by Authelia `forward_auth` using the
+`two_factor` policy and restricted to LAN and WireGuard clients. Access is
+limited to members of the `prowlarr-users` LLDAP group. Create that group
+manually in LLDAP and add each authorized user; the group is not provisioned
+by deployment automation. The route keeps the existing Prowlarr backend at
+`192.168.0.129:9696`.
+
 ### Mealie OIDC authentication
 
 Mealie uses Authelia as an OIDC provider, while its Caddy route remains private

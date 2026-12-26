@@ -32,6 +32,10 @@ access_control:
       policy: two_factor
       subject:
         - 'group:qbittorrent-users'
+    - domain: 'prowlarr.__CADDY_DOMAIN__'
+      policy: two_factor
+      subject:
+        - 'group:prowlarr-users'
 
 identity_providers:
   oidc:
