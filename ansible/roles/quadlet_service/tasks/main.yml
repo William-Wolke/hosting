@@ -4,6 +4,8 @@
     _quadlet_unit_dir: "{{ quadlet_system_unit_dir if quadlet_scope == 'system' else quadlet_user_unit_dir }}"
     _quadlet_become: "{{ quadlet_scope == 'system' }}"
     _quadlet_env_dir: "{{ quadlet_env_dest | dirname if quadlet_env_dest | length > 0 else '' }}"
+    _quadlet_units_effective: "{{ quadlet_systemd_units if quadlet_systemd_units | length > 0 else [quadlet_systemd_unit] }}"
+    _quadlet_env: "{{ {'XDG_RUNTIME_DIR': '/run/user/' ~ ansible_user_uid} if quadlet_scope == 'user' else {} }}"
 
 - name: Validate required quadlet role variables
   ansible.builtin.assert:
@@ -22,8 +24,8 @@
       - caddy_domain is string
       - "'.' in caddy_domain"
       - caddy_domain is match('^[A-Za-z0-9.-]+$')
-    fail_msg: "caddy_domain must be defined, contain a dot, and match ^[A-Za-z0-9.-]+$ when quadlet_domain_replace is true."
-  when: quadlet_domain_replace | bool
+    fail_msg: "caddy_domain must be defined, contain a dot, and match ^[A-Za-z0-9.-]+$ when quadlet_domain_replace or extra file template_domain is true."
+  when: (quadlet_domain_replace | bool) or ((quadlet_extra_files | map(attribute='template_domain', default=false) | map('bool') | select | list | length) > 0)
 
 - name: Validate local environment file
   when: quadlet_env_src | length > 0
@@ -43,7 +45,7 @@
         fail_msg: "Local env file '{{ quadlet_env_src }}' does not exist or is empty."
 
     - name: Validate env file contents
-      when: quadlet_env_required_keys | length > 0 or quadlet_env_exact_values | length > 0
+      when: quadlet_env_required_keys | length > 0 or quadlet_env_exact_values | length > 0 or quadlet_env_matching_keys | length > 0
       block:
         - name: Read local env file contents
           ansible.builtin.slurp:
@@ -81,6 +83,34 @@
           loop: "{{ quadlet_env_exact_values | dict2items }}"
           no_log: true
 
+        - name: Assert matching env keys exist, are non-empty, and match
+          vars:
+            _a_matches: "{{ _quadlet_env_lines | select('match', '^' ~ (item.a | regex_escape) ~ '=') | list }}"
+            _b_matches: "{{ _quadlet_env_lines | select('match', '^' ~ (item.b | regex_escape) ~ '=') | list }}"
+            _a_val: "{{ (_a_matches | last).split('=', 1)[1] if (_a_matches | length > 0) else '' }}"
+            _b_val: "{{ (_b_matches | last).split('=', 1)[1] if (_b_matches | length > 0) else '' }}"
+          ansible.builtin.assert:
+            that:
+              - (_a_matches | length) > 0
+              - (_b_matches | length) > 0
+              - (_a_val | length) > 0
+              - (_b_val | length) > 0
+              - _a_val == _b_val
+            fail_msg: "Env keys '{{ item.a }}' and '{{ item.b }}' in '{{ quadlet_env_src }}' must both exist, be non-empty, and match each other."
+          loop: "{{ quadlet_env_matching_keys }}"
+          when: quadlet_env_matching_keys | length > 0
+          no_log: true
+
+- name: Run preflight commands
+  ansible.builtin.command:
+    cmd: "{{ item }}"
+  loop: "{{ quadlet_preflight_commands }}"
+  become: "{{ _quadlet_become }}"
+  environment: "{{ _quadlet_env }}"
+  changed_when: false
+  check_mode: false
+  when: quadlet_preflight_commands | length > 0
+
 - name: Ensure Quadlet unit directory exists
   ansible.builtin.file:
     path: "{{ _quadlet_unit_dir }}"
@@ -95,6 +125,15 @@
     mode: "{{ '0755' if quadlet_scope == 'system' else '0700' }}"
   become: "{{ _quadlet_become }}"
   when: _quadlet_env_dir | length > 0
+
+- name: Ensure extra directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode | default('0755' if _quadlet_become else '0700') }}"
+  loop: "{{ quadlet_ensure_dirs }}"
+  become: "{{ _quadlet_become }}"
+  when: quadlet_ensure_dirs | length > 0
 
 - name: Ensure systemd user lingering is enabled for rootless service
   when:
@@ -168,13 +207,84 @@
     - restart_service
   when: not (quadlet_domain_replace | bool)
 
+- name: Deploy extra files (reload and restart)
+  ansible.builtin.copy:
+    src: "{{ omit if (item.template_domain | default(false) | bool) else item.src }}"
+    content: "{{ (lookup('ansible.builtin.file', item.src) | replace('__CADDY_DOMAIN__', caddy_domain)) if (item.template_domain | default(false) | bool) else omit }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ quadlet_extra_files }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - daemon_reload
+    - restart_service
+  when:
+    - quadlet_extra_files | length > 0
+    - item.notify_reload | default(false) | bool
+    - item.notify_restart | default(false) | bool
+
+- name: Deploy extra files (reload only)
+  ansible.builtin.copy:
+    src: "{{ omit if (item.template_domain | default(false) | bool) else item.src }}"
+    content: "{{ (lookup('ansible.builtin.file', item.src) | replace('__CADDY_DOMAIN__', caddy_domain)) if (item.template_domain | default(false) | bool) else omit }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ quadlet_extra_files }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - daemon_reload
+  when:
+    - quadlet_extra_files | length > 0
+    - item.notify_reload | default(false) | bool
+    - not (item.notify_restart | default(false) | bool)
+
+- name: Deploy extra files (restart only)
+  ansible.builtin.copy:
+    src: "{{ omit if (item.template_domain | default(false) | bool) else item.src }}"
+    content: "{{ (lookup('ansible.builtin.file', item.src) | replace('__CADDY_DOMAIN__', caddy_domain)) if (item.template_domain | default(false) | bool) else omit }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ quadlet_extra_files }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - restart_service
+  when:
+    - quadlet_extra_files | length > 0
+    - not (item.notify_reload | default(false) | bool)
+    - item.notify_restart | default(false) | bool
+
+- name: Deploy extra files (no notify)
+  ansible.builtin.copy:
+    src: "{{ omit if (item.template_domain | default(false) | bool) else item.src }}"
+    content: "{{ (lookup('ansible.builtin.file', item.src) | replace('__CADDY_DOMAIN__', caddy_domain)) if (item.template_domain | default(false) | bool) else omit }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ quadlet_extra_files }}"
+  become: "{{ _quadlet_become }}"
+  when:
+    - quadlet_extra_files | length > 0
+    - not (item.notify_reload | default(false) | bool)
+    - not (item.notify_restart | default(false) | bool)
+
 - name: Flush handlers to reload systemd and restart changed units
   ansible.builtin.meta: flush_handlers
 
-- name: Ensure Quadlet systemd service is started
+- name: Ensure Quadlet systemd services are started
   ansible.builtin.systemd_service:
-    name: "{{ quadlet_systemd_unit }}"
+    name: "{{ item }}"
     state: started
     scope: "{{ quadlet_scope }}"
+  loop: "{{ _quadlet_units_effective }}"
   become: "{{ _quadlet_become }}"
-  environment: "{{ {'XDG_RUNTIME_DIR': '/run/user/' ~ ansible_user_uid} if quadlet_scope == 'user' else {} }}"
+  environment: "{{ _quadlet_env }}"
+
+- name: Ensure Quadlet systemd timers are enabled and started
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    scope: "{{ quadlet_scope }}"
+  loop: "{{ quadlet_enabled_timers }}"
+  become: "{{ _quadlet_become }}"
+  environment: "{{ _quadlet_env }}"
+  when: quadlet_enabled_timers | length > 0

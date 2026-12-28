@@ -8,8 +8,9 @@
 
 - name: restart_service
   ansible.builtin.systemd_service:
-    name: "{{ quadlet_systemd_unit }}"
+    name: "{{ item }}"
     state: restarted
     scope: "{{ quadlet_scope }}"
+  loop: "{{ quadlet_systemd_units if quadlet_systemd_units | length > 0 else [quadlet_systemd_unit] }}"
   become: "{{ quadlet_scope == 'system' }}"
   environment: "{{ {'XDG_RUNTIME_DIR': '/run/user/' ~ ansible_user_uid} if quadlet_scope == 'user' else {} }}"

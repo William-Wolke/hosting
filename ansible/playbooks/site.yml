@@ -142,3 +142,153 @@
           - LLDAP_KEY_SEED
           - LLDAP_LDAP_BASE_DN
           - LLDAP_LDAP_USER_PASS
+
+- name: Deploy copyparty (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [copyparty]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: copyparty
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../copyparty"
+        quadlet_units:
+          - copyparty.container
+        quadlet_enable_linger: true
+        quadlet_ensure_dirs:
+          - path: "/home/{{ ansible_user }}/.config/copyparty"
+            mode: "0700"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../copyparty/copyparty.conf"
+            dest: "/home/{{ ansible_user }}/.config/copyparty/copyparty.conf"
+            mode: "0600"
+            notify_restart: true
+
+- name: Deploy CoreDNS (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [coredns]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: coredns
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../coredns"
+        quadlet_units:
+          - podman-dns.network
+          - coredns.container
+        quadlet_ensure_dirs:
+          - path: /etc/coredns/zones
+            mode: "0755"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../coredns/Corefile"
+            dest: /etc/coredns/Corefile
+            mode: "0644"
+            notify_restart: true
+          - src: "{{ playbook_dir }}/../../coredns/zones/wolke-lab.duckdns.org.zone"
+            dest: /etc/coredns/zones/wolke-lab.duckdns.org.zone
+            mode: "0644"
+            notify_restart: true
+        quadlet_systemd_units:
+          - podman-dns-network.service
+          - coredns.service
+
+- name: Deploy Immich (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [immich]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: immich
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../immich"
+        quadlet_units:
+          - immich.network
+          - immich-postgres.volume
+          - immich-model-cache.volume
+          - immich-valkey.container
+          - immich-postgres.container
+          - immich-machine-learning.container
+          - immich-server.container
+        quadlet_domain_replace: true
+        quadlet_ensure_dirs:
+          - path: /mnt/storage-box-1/immich
+            mode: "0755"
+        quadlet_env_src: "{{ playbook_dir }}/../../immich/.immich.env"
+        quadlet_env_dest: /etc/immich/.immich.env
+        quadlet_env_matching_keys:
+          - a: DB_PASSWORD
+            b: POSTGRES_PASSWORD
+        quadlet_systemd_units:
+          - immich-network.service
+          - immich-valkey.service
+          - immich-postgres.service
+          - immich-machine-learning.service
+          - immich-server.service
+
+- name: Deploy Home Assistant (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [homeassistant]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: homeassistant
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../homeassistant"
+        quadlet_units:
+          - homeassistant.container
+          - homeassistant-config.volume
+        quadlet_domain_replace: true
+        quadlet_preflight_commands:
+          - "podman exec homeassistant test -f /config/custom_components/auth_oidc/manifest.json"
+        quadlet_ensure_dirs:
+          - path: /etc/homeassistant
+            mode: "0755"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../homeassistant/configuration.yaml"
+            dest: /etc/homeassistant/configuration.yaml
+            mode: "0644"
+            template_domain: true
+            notify_restart: true
+
+- name: Deploy Vaultwarden (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [vaultwarden]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: vaultwarden
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../vaultwarden"
+        quadlet_units:
+          - vaultwarden.container
+          - vaultwarden-data.volume
+        quadlet_enable_linger: true
+        quadlet_env_src: "{{ playbook_dir }}/../../vaultwarden/.vaultwarden.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/vaultwarden/.vaultwarden.env"
+        quadlet_ensure_dirs:
+          - path: "/home/{{ ansible_user }}/.local/bin"
+            mode: "0700"
+          - path: "/home/{{ ansible_user }}/.config/systemd/user"
+            mode: "0700"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../vaultwarden/scripts/backup.sh"
+            dest: "/home/{{ ansible_user }}/.local/bin/vaultwarden-backup.sh"
+            mode: "0755"
+          - src: "{{ playbook_dir }}/../../vaultwarden/scripts/restore.sh"
+            dest: "/home/{{ ansible_user }}/.local/bin/vaultwarden-restore.sh"
+            mode: "0755"
+          - src: "{{ playbook_dir }}/../../vaultwarden/scripts/vaultwarden-backup.service"
+            dest: "/home/{{ ansible_user }}/.config/systemd/user/vaultwarden-backup.service"
+            mode: "0644"
+            notify_reload: true
+          - src: "{{ playbook_dir }}/../../vaultwarden/scripts/vaultwarden-backup.timer"
+            dest: "/home/{{ ansible_user }}/.config/systemd/user/vaultwarden-backup.timer"
+            mode: "0644"
+            notify_reload: true
+        quadlet_enabled_timers:
+          - vaultwarden-backup.timer

@@ -462,23 +462,7 @@ VAULTWARDEN_HOST := william@192.168.0.129
 VAULTWARDEN_BACKUP_DIR := /mnt/storage-box-1/backups/vaultwarden
 
 vaultwarden:
-	scp $(addprefix ./vaultwarden/,$(VAULTWARDEN_UNITS)) \
-		./vaultwarden/scripts/backup.sh ./vaultwarden/scripts/restore.sh \
-		$(addprefix ./vaultwarden/scripts/,$(VAULTWARDEN_BACKUP_UNITS)) $(VAULTWARDEN_HOST):/tmp/
-	ssh -t $(VAULTWARDEN_HOST) 'set -eu; \
-		test -s ~/.config/vaultwarden/vaultwarden.env || { echo "Missing ~/.config/vaultwarden/vaultwarden.env; run make vaultwarden-env first"; exit 1; }; \
-		install -d -m 0700 ~/.config/containers/systemd ~/.config/systemd/user ~/.local/bin; \
-		install -m 0644 /tmp/vaultwarden.container ~/.config/containers/systemd/vaultwarden.container; \
-		install -m 0644 /tmp/vaultwarden-data.volume ~/.config/containers/systemd/vaultwarden-data.volume; \
-		install -m 0755 /tmp/backup.sh ~/.local/bin/vaultwarden-backup.sh; \
-		install -m 0755 /tmp/restore.sh ~/.local/bin/vaultwarden-restore.sh; \
-		install -m 0644 /tmp/vaultwarden-backup.service ~/.config/systemd/user/vaultwarden-backup.service; \
-		install -m 0644 /tmp/vaultwarden-backup.timer ~/.config/systemd/user/vaultwarden-backup.timer; \
-		systemctl --user daemon-reload; \
-		systemctl --user restart vaultwarden.service; \
-		systemctl --user enable --now vaultwarden-backup.timer; \
-		systemctl --user status vaultwarden.service vaultwarden-backup.timer --no-pager; \
-		rm -f /tmp/vaultwarden.container /tmp/vaultwarden-data.volume /tmp/backup.sh /tmp/restore.sh /tmp/vaultwarden-backup.service /tmp/vaultwarden-backup.timer'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags vaultwarden
 
 vaultwarden-env:
 	@test -s ./vaultwarden/.vaultwarden.env || { echo "Missing ./vaultwarden/.vaultwarden.env (see .vaultwarden.env.example)"; exit 1; }
@@ -487,9 +471,9 @@ vaultwarden-env:
 	host="$(VAULTWARDEN_HOST)"; \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.vaultwarden-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./vaultwarden/.vaultwarden.env "$$host:$$stage/vaultwarden.env"; \
+	scp ./vaultwarden/.vaultwarden.env "$$host:$$stage/.vaultwarden.env"; \
 	ssh "$$host" "install -d -m 0700 ~/.config/vaultwarden && \
-		install -m 0600 '$$stage/vaultwarden.env' ~/.config/vaultwarden/vaultwarden.env"
+		install -m 0600 '$$stage/.vaultwarden.env' ~/.config/vaultwarden/.vaultwarden.env"
 
 vaultwarden-backup-install:
 	scp ./vaultwarden/scripts/backup.sh ./vaultwarden/scripts/restore.sh \
@@ -589,17 +573,7 @@ redbot-playlist-sync-install:
 COPYPARTY_HOST := william@192.168.0.129
 
 copyparty:
-	scp ./copyparty/copyparty.container ./copyparty/copyparty.conf $(COPYPARTY_HOST):/tmp/
-	ssh -t $(COPYPARTY_HOST) 'set -eu; \
-		install -d -m 0700 ~/.config/copyparty ~/.config/containers/systemd; \
-		install -m 0644 /tmp/copyparty.container ~/.config/containers/systemd/copyparty.container; \
-		install -m 0600 /tmp/copyparty.conf ~/.config/copyparty/copyparty.conf; \
-		rm -f /tmp/copyparty.container /tmp/copyparty.conf; \
-		systemctl --user daemon-reload'
-	$(DOCKER) stack rm copyparty || true
-	ssh -t $(COPYPARTY_HOST) '\
-		systemctl --user restart copyparty.service; \
-		systemctl --user status copyparty.service --no-pager'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags copyparty
 
 # =============================================================================
 # Services
@@ -696,44 +670,10 @@ gluetun-qb-monitor-env:
 # =============================================================================
 
 homeassistant:
-	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - set CADDY_DOMAIN before deploying Home Assistant"; exit 1; }
-	@set -eu; \
-	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
-	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
-	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
-	sed "s/__CADDY_DOMAIN__/$$domain/g" ./homeassistant/configuration.yaml > /tmp/homeassistant-configuration.yaml; \
-	sed "s/__CADDY_DOMAIN__/$$domain/g" ./homeassistant/homeassistant.container > /tmp/homeassistant.container; \
-	scp /tmp/homeassistant.container ./homeassistant/homeassistant-config.volume /tmp/homeassistant-configuration.yaml \
-		william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo podman exec homeassistant test -f /config/custom_components/auth_oidc/manifest.json || { echo "Install OpenID Connect from HACS and restart Home Assistant before deploying this configuration"; exit 1; }; \
-		sudo install -Dm644 /tmp/homeassistant-configuration.yaml /etc/homeassistant/configuration.yaml && \
-		sudo install -Dm644 /tmp/homeassistant.container /etc/containers/systemd/homeassistant.container && \
-		sudo install -Dm644 /tmp/homeassistant-config.volume /etc/containers/systemd/homeassistant-config.volume && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart homeassistant.service && \
-		sudo systemctl status homeassistant.service --no-pager && \
-		rm -f /tmp/homeassistant-configuration.yaml /tmp/homeassistant.container \
-	'
-	@rm -f /tmp/homeassistant-configuration.yaml /tmp/homeassistant.container
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags homeassistant
 
 coredns:
-	scp ./coredns/podman-dns.network \
-		./coredns/coredns.container \
-		./coredns/Corefile \
-		./coredns/zones/wolke-lab.duckdns.org.zone \
-		william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo install -Dm644 /tmp/podman-dns.network /etc/containers/systemd/podman-dns.network && \
-		sudo install -Dm644 /tmp/coredns.container /etc/containers/systemd/coredns.container && \
-		sudo install -Dm644 /tmp/Corefile /etc/coredns/Corefile && \
-		sudo install -Dm644 /tmp/wolke-lab.duckdns.org.zone /etc/coredns/zones/wolke-lab.duckdns.org.zone && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl start podman-dns-network.service && \
-		sudo systemctl restart coredns.service && \
-		sudo podman network inspect podman-dns && \
-		sudo systemctl status coredns.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags coredns
 
 # =============================================================================
 # Immich (Podman Quadlet)
@@ -747,22 +687,7 @@ IMMICH_SERVICES := immich-valkey.service immich-postgres.service \
 	immich-machine-learning.service immich-server.service
 
 immich:
-	@set -eu; \
-	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
-	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid or missing CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
-	sed "s/__CADDY_DOMAIN__/$$domain/g" ./immich/immich-server.container > /tmp/immich-server.container
-	scp $(addprefix ./immich/,$(IMMICH_STATIC_UNITS)) /tmp/immich-server.container william@192.168.0.129:/tmp/
-	rm -f /tmp/immich-server.container
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/immich/.immich.env || { echo "Missing /etc/immich/.immich.env - run make immich-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd /mnt/storage-box-1/immich && \
-		for f in $(IMMICH_UNITS); do sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; done && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart immich-network.service && \
-		sudo systemctl restart immich-valkey.service immich-postgres.service && \
-		sudo systemctl restart immich-machine-learning.service immich-server.service && \
-		sudo systemctl status $(IMMICH_SERVICES) --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags immich
 
 immich-env:
 	@test -s ./immich/.immich.env || { echo "Missing or empty immich/.immich.env (see .immich.env.example)"; exit 1; }
