@@ -55,7 +55,7 @@
 		format json
 	}
 
-	# Mealie resolves the public Authelia issuer to Caddy's internal address.
+	# OIDC clients resolve the public Authelia issuer to Caddy's internal address.
 	@local remote_ip 192.168.0.0/24 10.8.0.0/24 10.89.2.0/24
 
 	handle @local {

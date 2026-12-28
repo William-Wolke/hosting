@@ -19,7 +19,7 @@ Personal self-hosted services running on Docker Swarm and Podman Quadlet.
 | **Caddy** | Reverse proxy, TLS | Automatic HTTPS, simple config, built-in DuckDNS support |
 | **CrowdSec** | Security/WAF | Community-driven threat intelligence, Caddy integration |
 | **GoAccess** | Traffic analytics | Private real-time dashboard for Caddy access logs |
-| **Authelia** | Authentication | Rootless Quadlet; protects Uptime Kuma and provides OIDC for Mealie |
+| **Authelia** | Authentication | Rootless Quadlet; protects private apps and provides OIDC for Mealie, Immich, and Home Assistant |
 | **LLDAP** | LDAP directory | Rootless Quadlet; private LDAP backend for Authelia |
 | **Vaultwarden** | Password manager | Lightweight Bitwarden-compatible server |
 | **WireGuard (wg-easy)** | VPN | Simple UI for WireGuard, easy client management |
@@ -188,9 +188,10 @@ change, password reset, and 2FA enrollment enabled via SMTP. Set the five
 `AUTHELIA_NOTIFIER_SMTP_*` variables (for example, a dedicated Gmail account
 with an App Password using `submission://smtp.gmail.com:587`). Also
 set `AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET` to a separate random secret
-and save the Mealie client-secret hash generated in the section below to
-`authelia/.mealie-client-secret.hash`. The Mealie signing key is generated on
-the host during `make authelia` and stored with mode `0600`.
+and save the Mealie and Immich client-secret hashes generated in their sections
+below to `authelia/.mealie-client-secret.hash` and
+`authelia/.immich-client-secret.hash`. The OIDC signing key is generated on the
+host during `make authelia` and stored with mode `0600`.
 
 Install the private environment file and deploy:
 
@@ -295,6 +296,60 @@ headers only from Caddy's fixed container address so generated OIDC callback
 URLs use HTTPS. Verify that authorized users can sign in through OIDC, OIDC
 sign-in is rejected for users outside the configured LLDAP group, admins receive
 the Mealie admin role, and the local login option still works.
+### Immich OIDC authentication
+
+Immich uses Authelia OIDC while Caddy keeps `immich.$CADDY_DOMAIN` restricted
+to LAN and WireGuard clients. Authelia permits only members of the manually
+created `immich-users` LLDAP group and requires two-factor authentication.
+Create the group in LLDAP and add each authorized user; the group is not
+provisioned automatically. The Immich container resolves the Authelia issuer
+through Caddy's internal address so server-side OIDC discovery is allowed by
+the private Authelia route.
+
+Generate a distinct client secret and Authelia hash with the pinned image:
+
+```bash
+podman run --rm ghcr.io/authelia/authelia:4.39.28 \
+  authelia crypto hash generate pbkdf2 --variant sha512 --random \
+  --random.length 72 --random.charset rfc3986
+```
+
+Use the plaintext secret in Immich's OIDC settings and save only the complete
+hash to `authelia/.immich-client-secret.hash`. Keep this hash separate from
+Mealie's. `make authelia-env` installs both hashes with mode `0600`.
+
+In Immich, open **Administration → Settings → Authentication Settings → OAuth
+Authentication** and configure:
+
+| Setting | Value |
+| --- | --- |
+| Issuer URL | `https://auth.$CADDY_DOMAIN` |
+| Client ID | `immich` |
+| Client Secret | The generated plaintext secret |
+| Scope | `openid email profile` |
+| Token endpoint authentication method | `client_secret_post` |
+| ID token signing algorithm | `RS256` |
+| Userinfo signing algorithm | `RS256` |
+| Auto register | Enabled |
+| Mobile redirect URI override | Disabled |
+
+Enable OAuth, then have existing Immich users sign in with Authelia and link
+their existing accounts before disabling password login. New eligible group
+members can be registered through OAuth. Once account linking is complete,
+disable **Password Authentication** in Immich's authentication settings so
+interactive sign-ins require Authelia 2FA. Existing Immich sessions are not
+ended by disabling password login; revoke them separately if needed.
+
+Deploy Authelia after preparing both client hashes:
+
+```bash
+make authelia-env
+make authelia
+make authelia-status
+```
+
+Verify a group member completes 2FA in web and mobile OAuth sign-in, and a
+non-member is denied by Authelia.
 
 ### Home Assistant OIDC authentication
 
