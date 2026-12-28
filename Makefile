@@ -10,13 +10,6 @@
 #   4. Create secrets:           make create-secrets
 #   5. Create configs:           make create-configs
 #
-# Migration from Docker Compose:
-#   1. Backup volumes:           make backup-volumes
-#   2. Migrate volume names:     make migrate-volumes
-#   3. Stop compose services:    make stop-compose
-#   4. Recreate networks:        make recreate-networks
-#   5. Deploy as stacks:         make <service>
-#
 # Usage:
 #   make help               Show all available commands
 #   make <service>          Deploy/redeploy a service stack
@@ -43,27 +36,6 @@ DOCKER := docker --context envy
 # =============================================================================
 
 help:
-	@echo "Docker Swarm Hosting Infrastructure"
-	@echo "===================================="
-	@echo ""
-	@echo "Swarm Setup (run once):"
-	@echo "  swarm-init         Initialize Docker Swarm on remote server"
-	@echo "  swarm-status       Check Swarm status and node info"
-	@echo "  create-networks    Create overlay networks (proxy-net, wg-easy)"
-	@echo ""
-	@echo "Migration (compose -> swarm):"
-	@echo "  stop-compose       Stop all docker-compose services"
-	@echo "  recreate-networks  Remove bridge networks, create overlay networks"
-	@echo ""
-	@echo "Setup Commands:"
-	@echo "  check-secrets    Check which secrets/configs exist vs needed"
-	@echo "  create-secrets   Create missing secrets interactively"
-	@echo "  create-configs   Create configs from local files"
-	@echo "  update-configs   Update all configs (removes and recreates)"
-	@echo "  check-volumes    Check volume naming for swarm compatibility"
-	@echo "  backup-volumes   Backup volumes before migration"
-	@echo "  migrate-volumes  Rename volumes from compose naming to swarm naming"
-	@echo ""
 	@echo "Service Deployment:"
 	@echo "  mealie           Recipe manager"
 	@echo "  caddy            Deploy Quadlet units for caddy + crowdsec"
@@ -114,9 +86,9 @@ help:
 	@echo "  immich-status    Show status of all immich units"
 	@echo "  immich-gpu-info  Show AMD GPU devices + gfx target for HSA_OVERRIDE_GFX_VERSION"
 	@echo "  mealie           Deploy Quadlet units for mealie"
-	@echo "  mealie-env       Upload /etc/mealie/.mealie.env"
-	@echo "  mealie-migrate   Backup and migrate old Docker volume to Podman volume"
-	@echo "  mealie-status    Show Mealie service status"
+	@echo "  mealie-env       Upload the rootless Mealie environment file"
+	@echo "  mealie-migrate   Copy the rootful Mealie volume into rootless Podman"
+	@echo "  mealie-status    Show rootless Mealie service status"
 	@echo "  wg-easy          Deploy Quadlet units for wg-easy"
 	@echo "  wg-easy-env      Upload wg-easy/.wg-easy.env to /etc/wg-easy/.wg-easy.env"
 	@echo "  wg-easy-status   Show wg-easy service status"
@@ -172,32 +144,6 @@ create-networks:
 	@echo "Networks:"
 	@$(DOCKER) network ls --filter driver=overlay
 
-# Stop all docker-compose services before migrating to swarm
-# Does NOT stop gluetun-qb (managed separately as rootless Quadlets)
-stop-compose:
-	@echo "Stopping all compose services..."
-	@echo "(This may show warnings for services not running - that's OK)"
-	@echo ""
-	-$(DOCKER) compose -f ./caddy/compose.yml down
-	-$(DOCKER) compose -f ./searxng/compose.yml down
-	-$(DOCKER) compose -f ./uptime-kuma/compose.yml down
-	-$(DOCKER) compose -f ./technitium/compose.yml down
-	-$(DOCKER) compose -f ./mealie/compose.yml down
-	-$(DOCKER) compose -f ./wg-easy/compose.yml down
-	-$(DOCKER) compose -f ./redbot/compose.yml down
-	-$(DOCKER) compose -f ./duckdns/compose.yml down
-	@echo ""
-	@echo "All compose services stopped."
-	@echo "Note: gluetun-qb was NOT stopped (managed separately as rootless Quadlets)"
-
-# Remove old bridge networks and create overlay networks
-# Run this after stop-compose and before deploying stacks
-recreate-networks:
-	@echo "Removing old bridge networks..."
-	-$(DOCKER) network rm proxy-net 2>/dev/null && echo "Removed: proxy-net" || echo "proxy-net not found or in use"
-	-$(DOCKER) network rm wg-easy 2>/dev/null && echo "Removed: wg-easy" || echo "wg-easy not found or in use"
-	@echo ""
-	@$(MAKE) create-networks
 
 # =============================================================================
 # Secret and Config Management
@@ -393,6 +339,7 @@ authelia: authelia-secret-check
 	ssh $(AUTHELIA_HOST) '\
 		test -s "$$HOME/.config/authelia/.authelia.env" || { echo "Missing ~/.config/authelia/.authelia.env - run make authelia-env first"; exit 1; }; \
 		test -s "$$HOME/.config/authelia/mealie-client-secret.hash" || { echo "Missing ~/.config/authelia/mealie-client-secret.hash - run make authelia-env first"; exit 1; }; \
+		test -s "$$HOME/.config/authelia/immich-client-secret.hash" || { echo "Missing ~/.config/authelia/immich-client-secret.hash - run make authelia-env first"; exit 1; }; \
 		systemctl --user is-active --quiet lldap.service || { echo "LLDAP is not active - run make lldap first"; exit 1; }; \
 		install -d -m 0700 "$$HOME/.config/authelia" "$$HOME/.config/containers/systemd" "$$HOME/.local/bin" && \
 		if [ ! -s "$$HOME/.config/authelia/oidc-private.pem" ]; then \
@@ -456,20 +403,25 @@ authelia-env: authelia-secret-check
 	@grep -q '^AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS in ./authelia/.authelia.env"; exit 1; }
 	@! grep -q '^AUTHELIA_JWT_SECRET=' ./authelia/.authelia.env || { echo "Rename AUTHELIA_JWT_SECRET to AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET"; exit 1; }
 	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
-	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash
+	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
+	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
+	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash
 	@set -eu; \
 	host=$(AUTHELIA_HOST); \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.authelia-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash "$$host:$$stage/"; \
+	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash "$$host:$$stage/"; \
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/authelia\" && \
 		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\" && \
-		install -m 0600 \"$$stage/.mealie-client-secret.hash\" \"\$$HOME/.config/authelia/mealie-client-secret.hash\""
-	@echo "Installed Authelia and Mealie OIDC secrets under ~/.config/authelia with mode 0600."
+		install -m 0600 \"$$stage/.mealie-client-secret.hash\" \"\$$HOME/.config/authelia/mealie-client-secret.hash\" && \
+		install -m 0600 \"$$stage/.immich-client-secret.hash\" \"\$$HOME/.config/authelia/immich-client-secret.hash\""
+	@echo "Installed Authelia, Mealie, and Immich OIDC secrets under ~/.config/authelia with mode 0600."
 
 authelia-secret-check:
 	@test -s ./authelia/.mealie-client-secret.hash || { echo "Save the generated Mealie OIDC client hash to ./authelia/.mealie-client-secret.hash"; exit 1; }
 	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.mealie-client-secret.hash || { echo "Invalid Mealie OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
+	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
+	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
 
 authelia-validate:
 	ssh $(AUTHELIA_HOST) '\
@@ -492,15 +444,6 @@ authelia-down:
 
 authelia-backup:
 	ssh $(AUTHELIA_HOST) '$$HOME/.local/bin/authelia-backup.sh'
-
-# =============================================================================
-# Services - Networking
-# =============================================================================
-
-# DNS server (used by WireGuard clients)
-tech:
-	$(DOCKER) stack rm technitium || true
-	$(DOCKER) stack deploy -c ./technitium/compose.yml technitium
 
 # =============================================================================
 # Services - Applications
@@ -653,14 +596,13 @@ copyparty:
 		systemctl --user status copyparty.service --no-pager'
 
 # =============================================================================
-# Services - Docker Compose (not Swarm compatible)
+# Services
 # =============================================================================
 
 # Rootless Podman Quadlets sharing Gluetun's network namespace.
 gluetun-qb: gluetun-qb-up
 
 gluetun-qb-up:
-	$(DOCKER) compose -f ./gluetun-qb/compose.yml down
 	scp ./gluetun-qb/gluetun.container ./gluetun-qb/qbittorrent.container \
 		./gluetun-qb/prowlarr.container ./gluetun-qb/flaresolverr.container \
 		./gluetun-qb/gluetun-qb-vpn-monitor.sh \
@@ -685,8 +627,21 @@ gluetun-qb-up:
 			/tmp/gluetun-qb-vpn-monitor.timer && \
 		podman pull docker.io/curlimages/curl:latest && \
 		systemctl --user daemon-reload && \
-		systemctl --user restart gluetun.service qbittorrent.service \
-			prowlarr.service flaresolverr.service && \
+		if ! systemctl --user restart gluetun.service; then \
+			echo "Gluetun failed to restart; recent unit diagnostics:"; \
+			systemctl --user status gluetun.service --no-pager || true; \
+			journalctl --user -u gluetun.service -n 80 --no-pager || true; \
+			exit 1; \
+		fi && \
+		if ! systemctl --user start qbittorrent.service prowlarr.service \
+			flaresolverr.service; then \
+			echo "One or more Gluetun app services failed to start; recent unit diagnostics:"; \
+			systemctl --user status qbittorrent.service prowlarr.service \
+				flaresolverr.service --no-pager || true; \
+			journalctl --user -u qbittorrent.service -u prowlarr.service \
+				-u flaresolverr.service -n 80 --no-pager || true; \
+			exit 1; \
+		fi && \
 		systemctl --user enable --now gluetun-qb-vpn-monitor.timer'
 
 gluetun-qb-down:
@@ -781,11 +736,17 @@ coredns:
 IMMICH_UNITS := immich.network immich-postgres.volume immich-model-cache.volume \
 	immich-valkey.container immich-postgres.container \
 	immich-machine-learning.container immich-server.container
+IMMICH_STATIC_UNITS := $(filter-out immich-server.container,$(IMMICH_UNITS))
 IMMICH_SERVICES := immich-valkey.service immich-postgres.service \
 	immich-machine-learning.service immich-server.service
 
 immich:
-	scp $(addprefix ./immich/,$(IMMICH_UNITS)) william@192.168.0.129:/tmp/
+	@set -eu; \
+	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
+	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid or missing CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
+	sed "s/__CADDY_DOMAIN__/$$domain/g" ./immich/immich-server.container > /tmp/immich-server.container
+	scp $(addprefix ./immich/,$(IMMICH_STATIC_UNITS)) /tmp/immich-server.container william@192.168.0.129:/tmp/
+	rm -f /tmp/immich-server.container
 	ssh -t william@192.168.0.129 '\
 		sudo test -s /etc/immich/.immich.env || { echo "Missing /etc/immich/.immich.env - run make immich-env first"; exit 1; } && \
 		sudo mkdir -p /etc/containers/systemd /mnt/storage-box-1/immich && \
@@ -860,6 +821,7 @@ podman-volume-backup-install:
 		sudo systemctl status podman-volume-backup.timer --no-pager \
 	'
 MEALIE_UNITS := mealie.container mealie-data.volume
+MEALIE_HOST := william@192.168.0.129
 
 mealie:
 	@set -eu; \
@@ -869,16 +831,22 @@ mealie:
 	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
 	sed "s/__CADDY_DOMAIN__/$$domain/g" ./mealie/mealie.container > /tmp/mealie.container; \
 	trap 'rm -f /tmp/mealie.container' EXIT; \
-	scp /tmp/mealie.container ./mealie/mealie-data.volume william@192.168.0.129:/tmp/; \
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/mealie/.mealie.env || { echo "Missing /etc/mealie/.mealie.env - run make mealie-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd && \
-		for f in $(MEALIE_UNITS); do sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; done && \
+	scp /tmp/mealie.container ./mealie/mealie-data.volume $(MEALIE_HOST):/tmp/; \
+	ssh -t $(MEALIE_HOST) '\
+		test -s "$$HOME/.config/mealie/.mealie.env" || { echo "Missing ~/.config/mealie/.mealie.env - run make mealie-env first"; exit 1; } && \
+		podman volume inspect mealie-data >/dev/null || { echo "Missing rootless mealie-data volume - run make mealie-migrate first"; exit 1; }; \
+		sudo systemctl disable --now mealie.service 2>/dev/null || true; \
+		sudo mkdir -p /etc/mealie/rollback && \
+		for f in $(MEALIE_UNITS); do if sudo test -e /etc/containers/systemd/$$f; then sudo mv /etc/containers/systemd/$$f /etc/mealie/rollback/$$f; fi; done && \
+		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
+		for f in $(MEALIE_UNITS); do install -m 0644 /tmp/$$f "$$HOME/.config/containers/systemd/$$f" && rm -f /tmp/$$f; done && \
 		sudo systemctl daemon-reload && \
-		sudo systemctl restart proxy-net-network.service || true && \
-		sudo systemctl restart mealie.service && \
-		sudo systemctl status mealie.service --no-pager \
+		sudo loginctl enable-linger william && \
+		systemctl --user daemon-reload && \
+		systemctl --user enable --now mealie.service && \
+		systemctl --user status mealie.service --no-pager \
 	'
+	$(MAKE) caddy-reload
 
 mealie-env:
 	@test -s ./mealie/.mealie.env || { echo "Missing ./mealie/.mealie.env - copy .mealie.env.example and configure OIDC"; exit 1; }
@@ -898,19 +866,30 @@ mealie-env:
 	grep -Fqx "OIDC_CONFIGURATION_URL=https://auth.$$domain/.well-known/openid-configuration" ./mealie/.mealie.env || { echo "Set OIDC_CONFIGURATION_URL to https://auth.$$domain/.well-known/openid-configuration"; exit 1; }
 	@! grep -q 'REPLACE_ME' ./mealie/.mealie.env || { echo "Replace all REPLACE_ME values in ./mealie/.mealie.env"; exit 1; }
 	@chmod 600 ./mealie/.mealie.env
-	scp ./mealie/.mealie.env william@192.168.0.129:/tmp/.mealie.env 
-	ssh -t william@192.168.0.129 '\
-		sudo install -d -m 0755 /etc/mealie && \
-		sudo install -Dm600 /tmp/.mealie.env /etc/mealie/.mealie.env && \
+	scp ./mealie/.mealie.env $(MEALIE_HOST):/tmp/.mealie.env
+	ssh -t $(MEALIE_HOST) '\
+		install -d -m 0700 "$$HOME/.config/mealie" && \
+		install -m 0600 /tmp/.mealie.env "$$HOME/.config/mealie/.mealie.env" && \
 		rm -f /tmp/.mealie.env \
 	'
 
 mealie-migrate:
-	./mealie/scripts/migrate-volume.sh migrate
+	scp ./mealie/scripts/migrate-volume.sh $(MEALIE_HOST):/tmp/mealie-migrate-volume.sh
+	ssh -t $(MEALIE_HOST) '\
+		sudo systemctl stop mealie.service && \
+		install -d -m 0700 "$$HOME/.local/bin" && \
+		install -m 0755 /tmp/mealie-migrate-volume.sh "$$HOME/.local/bin/mealie-migrate-volume.sh" && \
+		rm -f /tmp/mealie-migrate-volume.sh && \
+		if "$$HOME/.local/bin/mealie-migrate-volume.sh" migrate; then \
+		  :; \
+		else \
+		  sudo systemctl start mealie.service; exit 1; \
+		fi \
+	'
 
 mealie-status:
-	ssh -t william@192.168.0.129 '\
-		systemctl status mealie.service --no-pager \
+	ssh -t $(MEALIE_HOST) '\
+		systemctl --user status mealie.service --no-pager \
 	'
 
 wg-easy:
