@@ -9,3 +9,7 @@ redbot/redbot/*
 !redbot/redbot/config.json
 copyparty/copyparty
 uptime-kuma/data
+
+# Ansible local overrides & temporary artifacts
+ansible/inventory/host_vars/envy/local.yml
+.ansible/

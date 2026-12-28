@@ -1,0 +1,2 @@
+# Copy to local.yml (gitignored) and set your real domain.
+caddy_domain: example.com

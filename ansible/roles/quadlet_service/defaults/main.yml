@@ -1,0 +1,12 @@
+---
+quadlet_scope: system                # 'system' (rootful) or 'user' (rootless)
+quadlet_units: []                    # unit files relative to quadlet_src_dir
+quadlet_shared_units: []             # list of { src: <abs path>, dest: <filename> }
+quadlet_env_src: ""                  # local .env file path (optional)
+quadlet_env_dest: ""                 # remote .env destination path (optional)
+quadlet_env_required_keys: []        # keys that must exist and be non-empty
+quadlet_env_exact_values: {}         # optional { KEY: expected_value } assertions
+quadlet_domain_replace: false        # replace __CADDY_DOMAIN__ with caddy_domain
+quadlet_systemd_unit: "{{ quadlet_name }}.service"
+quadlet_required_volumes: []         # Podman volumes that must exist before start
+quadlet_enable_linger: false         # run loginctl enable-linger for rootless

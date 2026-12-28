@@ -1,0 +1,53 @@
+---
+- name: Deploy Uptime Kuma (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [uptime-kuma]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: uptime-kuma
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../uptime-kuma"
+        quadlet_units:
+          - uptime-kuma.container
+          - uptime-kuma-data.volume
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../caddy/proxy-net.network"
+            dest: proxy-net.network
+        quadlet_env_src: "{{ playbook_dir }}/../../uptime-kuma/.uptime-kuma.env"
+        quadlet_env_dest: /etc/uptime-kuma/.uptime-kuma.env
+
+- name: Deploy Mealie (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [mealie]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: mealie
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../mealie"
+        quadlet_units:
+          - mealie.container
+          - mealie-data.volume
+        quadlet_domain_replace: true
+        quadlet_enable_linger: true
+        quadlet_required_volumes:
+          - mealie-data
+        quadlet_env_src: "{{ playbook_dir }}/../../mealie/.mealie.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/mealie/.mealie.env"
+        quadlet_env_required_keys:
+          - OIDC_CLIENT_SECRET
+          - OIDC_USER_GROUP
+          - OIDC_ADMIN_GROUP
+        quadlet_env_exact_values:
+          OIDC_AUTH_ENABLED: "true"
+          OIDC_SIGNUP_ENABLED: "true"
+          OIDC_AUTO_REDIRECT: "false"
+          OIDC_CLIENT_ID: "mealie"
+          OIDC_GROUPS_CLAIM: "groups"
+          OIDC_CONFIGURATION_URL: "https://auth.{{ caddy_domain }}/.well-known/openid-configuration"
+
+        quadlet_env_src: "{{ playbook_dir }}/../../vaultls/.vaultls.env"
+        quadlet_env_dest: /etc/vaultls/.vaultls.env

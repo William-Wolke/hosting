@@ -1,0 +1,180 @@
+---
+- name: Set internal quadlet facts
+  ansible.builtin.set_fact:
+    _quadlet_unit_dir: "{{ quadlet_system_unit_dir if quadlet_scope == 'system' else quadlet_user_unit_dir }}"
+    _quadlet_become: "{{ quadlet_scope == 'system' }}"
+    _quadlet_env_dir: "{{ quadlet_env_dest | dirname if quadlet_env_dest | length > 0 else '' }}"
+
+- name: Validate required quadlet role variables
+  ansible.builtin.assert:
+    that:
+      - quadlet_name is defined
+      - quadlet_name | string | length > 0
+      - quadlet_src_dir is defined
+      - quadlet_src_dir | string | length > 0
+      - quadlet_scope in ['system', 'user']
+    fail_msg: "quadlet_name and quadlet_src_dir must be defined and non-empty, and quadlet_scope must be 'system' or 'user'."
+
+- name: Validate caddy_domain when domain replacement is enabled
+  ansible.builtin.assert:
+    that:
+      - caddy_domain is defined
+      - caddy_domain is string
+      - "'.' in caddy_domain"
+      - caddy_domain is match('^[A-Za-z0-9.-]+$')
+    fail_msg: "caddy_domain must be defined, contain a dot, and match ^[A-Za-z0-9.-]+$ when quadlet_domain_replace is true."
+  when: quadlet_domain_replace | bool
+
+- name: Validate local environment file
+  when: quadlet_env_src | length > 0
+  block:
+    - name: Check that local env file exists
+      ansible.builtin.stat:
+        path: "{{ quadlet_env_src }}"
+      delegate_to: localhost
+      become: false
+      register: _quadlet_env_stat
+
+    - name: Assert local env file exists and is non-empty
+      ansible.builtin.assert:
+        that:
+          - _quadlet_env_stat.stat.exists
+          - _quadlet_env_stat.stat.size > 0
+        fail_msg: "Local env file '{{ quadlet_env_src }}' does not exist or is empty."
+
+    - name: Validate env file contents
+      when: quadlet_env_required_keys | length > 0 or quadlet_env_exact_values | length > 0
+      block:
+        - name: Read local env file contents
+          ansible.builtin.slurp:
+            src: "{{ quadlet_env_src }}"
+          delegate_to: localhost
+          become: false
+          no_log: true
+          register: _quadlet_env_raw
+
+        - name: Split env file into lines
+          ansible.builtin.set_fact:
+            _quadlet_env_lines: "{{ (_quadlet_env_raw.content | b64decode).splitlines() }}"
+          no_log: true
+
+        - name: Assert env file contains no REPLACE_ME placeholders
+          ansible.builtin.assert:
+            that:
+              - (_quadlet_env_lines | select('search', 'REPLACE_ME') | list | length) == 0
+            fail_msg: "Local env file '{{ quadlet_env_src }}' contains unreplaced 'REPLACE_ME' placeholder(s)."
+          no_log: true
+
+        - name: Assert required env keys exist and are non-empty
+          ansible.builtin.assert:
+            that:
+              - (_quadlet_env_lines | select('match', '^' ~ (item | regex_escape) ~ '=.') | list | length) > 0
+            fail_msg: "Required env key '{{ item }}' is missing or empty in '{{ quadlet_env_src }}'."
+          loop: "{{ quadlet_env_required_keys }}"
+          no_log: true
+
+        - name: Assert exact env key values match expected values
+          ansible.builtin.assert:
+            that:
+              - "(item.key ~ '=' ~ item.value) in _quadlet_env_lines"
+            fail_msg: "Env key '{{ item.key }}' in '{{ quadlet_env_src }}' does not match the expected value."
+          loop: "{{ quadlet_env_exact_values | dict2items }}"
+          no_log: true
+
+- name: Ensure Quadlet unit directory exists
+  ansible.builtin.file:
+    path: "{{ _quadlet_unit_dir }}"
+    state: directory
+    mode: "{{ '0755' if quadlet_scope == 'system' else '0700' }}"
+  become: "{{ _quadlet_become }}"
+
+- name: Ensure remote env directory exists
+  ansible.builtin.file:
+    path: "{{ _quadlet_env_dir }}"
+    state: directory
+    mode: "{{ '0755' if quadlet_scope == 'system' else '0700' }}"
+  become: "{{ _quadlet_become }}"
+  when: _quadlet_env_dir | length > 0
+
+- name: Ensure systemd user lingering is enabled for rootless service
+  when:
+    - quadlet_scope == 'user'
+    - quadlet_enable_linger | bool
+  block:
+    - name: Check if systemd linger is already enabled
+      ansible.builtin.stat:
+        path: "/var/lib/systemd/linger/{{ ansible_user }}"
+      register: _quadlet_linger_stat
+
+    - name: Enable systemd linger for user
+      ansible.builtin.command: "loginctl enable-linger {{ ansible_user }}"
+      become: true
+      when: not _quadlet_linger_stat.stat.exists
+
+- name: Verify required Podman volumes exist
+  ansible.builtin.command: "podman volume inspect {{ item }}"
+  loop: "{{ quadlet_required_volumes }}"
+  become: "{{ _quadlet_become }}"
+  changed_when: false
+  when: quadlet_required_volumes | length > 0
+
+- name: Deploy environment file
+  ansible.builtin.copy:
+    src: "{{ quadlet_env_src }}"
+    dest: "{{ quadlet_env_dest }}"
+    mode: "0600"
+    owner: "{{ 'root' if _quadlet_become else ansible_user }}"
+    group: "{{ 'root' if _quadlet_become else ansible_user }}"
+  become: "{{ _quadlet_become }}"
+  no_log: true
+  notify: restart_service
+  when:
+    - quadlet_env_src | length > 0
+    - quadlet_env_dest | length > 0
+
+- name: Deploy shared Quadlet unit files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ _quadlet_unit_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop: "{{ quadlet_shared_units }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - daemon_reload
+    - restart_service
+  when: quadlet_shared_units | length > 0
+
+- name: Deploy Quadlet unit files with domain replacement
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', quadlet_src_dir ~ '/' ~ item) | replace('__CADDY_DOMAIN__', caddy_domain) }}"
+    dest: "{{ _quadlet_unit_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ quadlet_units }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - daemon_reload
+    - restart_service
+  when: quadlet_domain_replace | bool
+
+- name: Deploy Quadlet unit files
+  ansible.builtin.copy:
+    src: "{{ quadlet_src_dir }}/{{ item }}"
+    dest: "{{ _quadlet_unit_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ quadlet_units }}"
+  become: "{{ _quadlet_become }}"
+  notify:
+    - daemon_reload
+    - restart_service
+  when: not (quadlet_domain_replace | bool)
+
+- name: Flush handlers to reload systemd and restart changed units
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure Quadlet systemd service is started
+  ansible.builtin.systemd_service:
+    name: "{{ quadlet_systemd_unit }}"
+    state: started
+    scope: "{{ quadlet_scope }}"
+  become: "{{ _quadlet_become }}"
+  environment: "{{ {'XDG_RUNTIME_DIR': '/run/user/' ~ ansible_user_uid} if quadlet_scope == 'user' else {} }}"

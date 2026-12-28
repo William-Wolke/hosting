@@ -16,6 +16,8 @@
 #   make swarm-status       Check swarm and deployed stacks
 
 DOCKER := docker --context envy
+ANSIBLE_BECOME_FLAGS ?= -K
+ANSIBLE_PLAYBOOK := ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/inventory/hosts.yml
 
 .PHONY: help swarm-init swarm-status create-networks stop-compose recreate-networks \
         check-secrets create-secrets create-configs update-configs \
@@ -30,7 +32,8 @@ DOCKER := docker --context envy
 	wg-easy wg-easy-env wg-easy-status \
 	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
 	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup \
-	databasement databasement-env
+	databasement databasement-env \
+	ansible-check
 	
 # =============================================================================
 # Help
@@ -38,6 +41,7 @@ DOCKER := docker --context envy
 
 help:
 	@echo "Service Deployment:"
+	@echo "  ansible-check    Dry-run Ansible site playbook (--check --diff)"
 	@echo "  mealie           Recipe manager"
 	@echo "  caddy            Deploy Quadlet units for caddy + crowdsec"
 	@echo "  goaccess         Deploy private Caddy traffic dashboard"
@@ -98,6 +102,9 @@ help:
 	@echo "  databasement-env Sync databasement/.env.databasement to the remote host"
 	@echo ""
 	@echo "Note: gluetun-qb uses rootless Podman Quadlets to share Gluetun's network namespace."
+
+ansible-check:
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --check --diff
 
 # =============================================================================
 # Swarm Setup (run once during initial setup)
@@ -832,28 +839,7 @@ MEALIE_UNITS := mealie.container mealie-data.volume
 MEALIE_HOST := william@192.168.0.129
 
 mealie:
-	@set -eu; \
-	test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - set CADDY_DOMAIN before deploying Mealie"; exit 1; }; \
-	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
-	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
-	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
-	sed "s/__CADDY_DOMAIN__/$$domain/g" ./mealie/mealie.container > /tmp/mealie.container; \
-	trap 'rm -f /tmp/mealie.container' EXIT; \
-	scp /tmp/mealie.container ./mealie/mealie-data.volume $(MEALIE_HOST):/tmp/; \
-	ssh -t $(MEALIE_HOST) '\
-		test -s "$$HOME/.config/mealie/.mealie.env" || { echo "Missing ~/.config/mealie/.mealie.env - run make mealie-env first"; exit 1; } && \
-		podman volume inspect mealie-data >/dev/null || { echo "Missing rootless mealie-data volume"; exit 1; }; \
-		sudo systemctl disable --now mealie.service 2>/dev/null || true; \
-		sudo rm -f /etc/containers/systemd/mealie.container /etc/containers/systemd/mealie-data.volume && \
-		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
-		for f in $(MEALIE_UNITS); do install -m 0644 /tmp/$$f "$$HOME/.config/containers/systemd/$$f" && rm -f /tmp/$$f; done && \
-		sudo systemctl daemon-reload && \
-		sudo loginctl enable-linger william && \
-		systemctl --user daemon-reload && \
-		systemctl --user start mealie.service && \
-		systemctl --user status mealie.service --no-pager \
-	'
-	$(MAKE) caddy-reload
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags mealie
 
 mealie-env:
 	@test -s ./mealie/.mealie.env || { echo "Missing ./mealie/.mealie.env - copy .mealie.env.example and configure OIDC"; exit 1; }
@@ -974,19 +960,7 @@ UPTIME_KUMA_UNITS := uptime-kuma.container uptime-kuma-data.volume
 uptime: uptime-kuma
 
 uptime-kuma:
-	scp $(addprefix ./uptime-kuma/,$(UPTIME_KUMA_UNITS)) \
-		./caddy/proxy-net.network william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/uptime-kuma/.uptime-kuma.env || { echo "Missing /etc/uptime-kuma/.uptime-kuma.env - run make uptime-kuma-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd && \
-		sudo install -Dm644 /tmp/proxy-net.network /etc/containers/systemd/proxy-net.network && \
-		sudo install -Dm644 /tmp/uptime-kuma.container /etc/containers/systemd/uptime-kuma.container && \
-		sudo install -Dm644 /tmp/uptime-kuma-data.volume /etc/containers/systemd/uptime-kuma-data.volume && \
-		rm -f /tmp/proxy-net.network /tmp/uptime-kuma.container /tmp/uptime-kuma-data.volume && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart uptime-kuma.service && \
-		sudo systemctl status uptime-kuma.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags uptime-kuma
 
 uptime-kuma-env:
 	@test -s ./uptime-kuma/.uptime-kuma.env || { echo "Missing or empty uptime-kuma/.uptime-kuma.env (see uptime-kuma/uptime-kuma.env.example)"; exit 1; }
