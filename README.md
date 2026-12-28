@@ -92,7 +92,7 @@ make duckdns-status
 # Stop the user service when needed
 make duckdns-down
 
-# Deploy rootless Quadlets (this stops the legacy Compose stack first)
+# Deploy rootless Quadlets
 make gluetun-qb
 # Apply the Prowlarr reverse-proxy upstream change
 make caddy
@@ -101,13 +101,10 @@ make gluetun-qb-status
 make goaccess
 make goaccess-status
 
-# Prepare the Discord token in redbot/.redbot.env, then install it privately
+# Prepare the Discord token in redbot/.redbot.env, then sync and deploy
 cp redbot/.redbot.env.example redbot/.redbot.env
 make redbot-env
-# Stage the user Quadlet, then explicitly cut over from Swarm and migrate its data
 make redbot
-make redbot-status
-make redbot-swarm-remove
 make redbot-status
 
 # Stop the rootless stack before manually restoring legacy Compose
@@ -117,7 +114,7 @@ make gluetun-qb-down
 
 The deployment uses the `william` user's systemd manager and requires user lingering. Gluetun credentials are installed at `~/.config/gluetun-qb/.env` with mode `0600`; keep the local `gluetun-qb/.env` out of version control. The Quadlet units preserve the existing bind mounts and published ports. Gluetun allows the published application ports through its default interface while retaining its VPN routing and kill-switch. Prowlarr is routed through `192.168.0.129:9696` because rootless Podman cannot join Caddy's rootful `proxy-net`; keep the host firewall and exposed ports consistent with the existing access policy.
 
-Redbot runs as a rootless user service for `william`. Store its token in the ignored `redbot/.redbot.env` file and use `make redbot-env` to install it as `~/.config/redbot/redbot.env` with mode `0600`. `make redbot` stages the Quadlet without stopping a running Swarm bot; after verifying the staged unit, `make redbot-swarm-remove` stops the Swarm task, creates and verifies a compressed backup under `/mnt/storage-box-1/backups/redbot/`, removes the Swarm stack, imports that backup into the labeled rootless Podman volume, and starts the user service. The backup filesystem must be mounted and writable before cutover. The rootful nightly Podman backup job does not include rootless volumes, so this is a one-time migration backup; the original Docker volume and Swarm secret remain available for rollback.
+Redbot runs as a rootless user service for `william`. The Docker Swarm migration is complete. Store its token in the ignored `redbot/.redbot.env` file; `make redbot-env` syncs it to `~/.config/redbot/redbot.env` with mode `0600`, and `make redbot` deploys and starts the Quadlet using the existing `redbot-data` volume. The rootful nightly Podman backup job does not include rootless volumes, so keep a separate backup of Redbot's data.
 
 DuckDNS runs as a `william` user service and reads `SUBDOMAINS` and `TOKEN` from the ignored `duckdns/.duckdns.env`, installed at `~/.config/duckdns/.duckdns.env` with mode `0600`. `make duckdns` retires the old rootful system Quadlet during cutover. DuckDNS has no persistent volume, so it has no data volume to add to the default labeled-volume backup job.
 
@@ -129,7 +126,7 @@ The rootless user timer runs a Mullvad health/egress check every minute and repo
 
 Add separate HTTP monitors in Uptime Kuma for the applications so a VPN outage is distinguishable from an individual app outage: qBittorrent at `http://10.89.2.1:6011/`, Prowlarr at `http://192.168.0.129:9696/`, and FlareSolverr at `http://192.168.0.129:8191/`. Enable notifications for these monitors as well. The VPN Push monitor reports tunnel egress; the three HTTP monitors report application reachability.
 
-Back up the existing application data before cutover. `make gluetun-qb` first stops any legacy Compose containers that share the app data, then deploys the rootless Quadlets. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
+Back up the existing application data before deployment. `make gluetun-qb` deploys the rootless Quadlets through Ansible. After deployment, verify Gluetun reports healthy, confirm qBittorrent/Prowlarr/FlareSolverr all use the Gluetun network namespace, and check VPN egress and kill-switch behavior before relying on the stack. If rollback is needed, stop the Quadlets first, then start the retained Compose configuration with the Docker command shown above.
 
 ## Traffic dashboard
 

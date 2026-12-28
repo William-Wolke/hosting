@@ -48,8 +48,8 @@ help:
 	@echo "  caddy-build      Build caddy image on remote host, then deploy"
 	@echo "  caddy-reload     Reload caddy config without full restart"
 	@echo "  caddy-env        Upload remotes .env file for caddy"
-	@echo "  redbot           Install/redeploy Redbot as a rootless user Quadlet"
-	@echo "  redbot-env       Install the Redbot token for william's user service"
+	@echo "  redbot           Deploy Redbot as a rootless user Quadlet with Ansible"
+	@echo "  redbot-env       Sync the Redbot token with Ansible"
 	@echo "  redbot-swarm-remove  Cut over from Swarm, migrate data, and remove the old stack"
 	@echo "  redbot-down      Stop the rootless Redbot user service"
 	@echo "  redbot-status    Show rootless and Swarm Redbot status"
@@ -60,9 +60,9 @@ help:
 	@echo "  vaultwarden-backup-list  List available backups"
 	@echo "  vaultwarden-restore  Restore a named backup"
 	@echo "  wg-easy          WireGuard VPN management UI"
-	@echo "  gluetun-qb                Stop legacy Compose containers and deploy rootless Quadlets"
-	@echo "  gluetun-qb-env            Upload Gluetun credentials for the rootless user service"
-	@echo "  gluetun-qb-monitor-env    Upload the Uptime Kuma Push URL for VPN monitoring"
+	@echo "  gluetun-qb                Deploy rootless Gluetun and app Quadlets with Ansible"
+	@echo "  gluetun-qb-env            Sync Gluetun credentials with Ansible"
+	@echo "  gluetun-qb-monitor-env    Sync the Uptime Kuma Push URL with Ansible"
 	@echo "  gluetun-qb-down           Stop the rootless Gluetun Quadlet stack"
 	@echo "  gluetun-qb-status         Show rootless Gluetun Quadlet and monitor status"
 	@echo "  duckdns          Deploy DuckDNS as a rootless user Quadlet"
@@ -99,7 +99,7 @@ help:
 	@echo "  music-assistant        Deploy Music Assistant Quadlet units"
 	@echo "  music-assistant-status Show Music Assistant service status"
 	@echo "  databasement    Deploy Databasement behind Caddy and Authelia"
-	@echo "  databasement-env Sync databasement/.env.databasement to the remote host"
+	@echo "  databasement-env Sync Databasement runtime settings with Ansible"
 	@echo ""
 	@echo "Note: gluetun-qb uses rootless Podman Quadlets to share Gluetun's network namespace."
 
@@ -499,52 +499,14 @@ vaultwarden-restore:
 	@test -n "$(BACKUP)" || { echo "Usage: make vaultwarden-restore BACKUP=vaultwarden-backup-YYYYMMDD-HHMMSS.tar.gz"; exit 1; }
 	ssh -t $(VAULTWARDEN_HOST) "~/.local/bin/vaultwarden-restore.sh '$(VAULTWARDEN_BACKUP_DIR)/$(BACKUP)'"
 
-# Discord bot - stage the Quadlet first; the explicit cutover target removes Swarm.
+# Discord bot - deployed as a rootless user Quadlet by Ansible.
 REDBOT_HOST := william@192.168.0.129
-REDBOT_UNITS := redbot.container redbot-data.volume
 
 redbot:
-	scp $(addprefix ./redbot/,$(REDBOT_UNITS)) \
-		./redbot/redbot.container.d/10-autostart.conf $(REDBOT_HOST):/tmp/
-	ssh -t $(REDBOT_HOST) '\
-		test -s "$$HOME/.config/redbot/redbot.env" || { echo "Missing ~/.config/redbot/redbot.env; run make redbot-env first"; exit 1; }; \
-		test -d /media/sambashare/music/localtracks && test -r /media/sambashare/music/localtracks || { echo "Missing or unreadable /media/sambashare/music/localtracks"; exit 1; }; \
-		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
-		install -m 0644 /tmp/redbot.container /tmp/redbot-data.volume "$$HOME/.config/containers/systemd/" && \
-		rm -f /tmp/redbot.container /tmp/redbot-data.volume && \
-		podman pull docker.io/phasecorex/red-discordbot && \
-		systemctl --user daemon-reload && \
-		systemctl --user cat redbot.service >/dev/null'
-	@set -eu; \
-	services=$$($(DOCKER) service ls --filter label=com.docker.stack.namespace=redbot -q); \
-	volume_state=$$(ssh "$(REDBOT_HOST)" 'if podman volume exists redbot-data; then echo yes; else echo no; fi'); \
-	if [ -n "$$services" ]; then \
-		echo "Redbot Quadlet is staged. Swarm is still running; verify the unit, then run make redbot-swarm-remove to cut over."; \
-	elif [ "$$volume_state" = yes ]; then \
-		ssh "$(REDBOT_HOST)" 'if [ ! -f "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf" ]; then \
-			install -d -m 0700 "$$HOME/.config/containers/systemd/redbot.container.d" && \
-			install -m 0644 /tmp/10-autostart.conf "$$HOME/.config/containers/systemd/redbot.container.d/10-autostart.conf"; \
-			fi && \
-			rm -f /tmp/10-autostart.conf && \
-			systemctl --user daemon-reload && \
-			systemctl --user restart redbot.service && \
-			systemctl --user status redbot.service --no-pager'; \
-	else \
-		echo "Redbot Quadlet is staged. Run make redbot-swarm-remove to migrate the Swarm data and start the user service."; \
-	fi
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags redbot
 
 redbot-env:
-	@test -s ./redbot/.redbot.env || { echo "Missing ./redbot/.redbot.env (copy .redbot.env.example and set TOKEN)"; exit 1; }
-	@grep -Eq '^TOKEN=.' ./redbot/.redbot.env || { echo "redbot/.redbot.env must contain a non-empty TOKEN"; exit 1; }
-	@chmod 600 ./redbot/.redbot.env
-	@set -eu; \
-	host="$(REDBOT_HOST)"; \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.redbot-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./redbot/.redbot.env "$$host:$$stage/redbot.env"; \
-	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/redbot\" && \
-		install -m 0600 \"$$stage/redbot.env\" \"\$$HOME/.config/redbot/redbot.env\""
-	@echo "Uploaded Redbot token to ~/.config/redbot/redbot.env"
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags redbot-env
 
 redbot-swarm-remove: redbot
 	bash ./scripts/migrate-redbot-volume.sh
@@ -583,46 +545,7 @@ copyparty:
 gluetun-qb: gluetun-qb-up
 
 gluetun-qb-up:
-	scp ./gluetun-qb/gluetun.container ./gluetun-qb/qbittorrent.container \
-		./gluetun-qb/prowlarr.container ./gluetun-qb/flaresolverr.container \
-		./gluetun-qb/gluetun-qb-vpn-monitor.sh \
-		./gluetun-qb/gluetun-qb-vpn-monitor.service \
-		./gluetun-qb/gluetun-qb-vpn-monitor.timer \
-		william@192.168.0.129:/tmp/
-	ssh william@192.168.0.129 '\
-		test -s "$$HOME/.config/gluetun-qb/.env" || { echo "Missing ~/.config/gluetun-qb/.env - run make gluetun-qb-env first"; exit 1; }; \
-		test -s "$$HOME/.config/gluetun-qb/.uptime-kuma-push.env" || { echo "Missing ~/.config/gluetun-qb/.uptime-kuma-push.env - run make gluetun-qb-monitor-env first"; exit 1; }; \
-		install -d -m 0700 "$$HOME/.config/containers/systemd" \
-			"$$HOME/.config/systemd/user" "$$HOME/.local/libexec" && \
-		install -m 0644 /tmp/gluetun.container /tmp/qbittorrent.container \
-			/tmp/prowlarr.container /tmp/flaresolverr.container \
-			"$$HOME/.config/containers/systemd/" && \
-		install -m 0644 /tmp/gluetun-qb-vpn-monitor.service \
-			/tmp/gluetun-qb-vpn-monitor.timer "$$HOME/.config/systemd/user/" && \
-		install -m 0755 /tmp/gluetun-qb-vpn-monitor.sh \
-			"$$HOME/.local/libexec/gluetun-qb-vpn-monitor.sh" && \
-		rm -f /tmp/gluetun.container /tmp/qbittorrent.container \
-			/tmp/prowlarr.container /tmp/flaresolverr.container \
-			/tmp/gluetun-qb-vpn-monitor.sh /tmp/gluetun-qb-vpn-monitor.service \
-			/tmp/gluetun-qb-vpn-monitor.timer && \
-		podman pull docker.io/curlimages/curl:latest && \
-		systemctl --user daemon-reload && \
-		if ! systemctl --user restart gluetun.service; then \
-			echo "Gluetun failed to restart; recent unit diagnostics:"; \
-			systemctl --user status gluetun.service --no-pager || true; \
-			journalctl --user -u gluetun.service -n 80 --no-pager || true; \
-			exit 1; \
-		fi && \
-		if ! systemctl --user start qbittorrent.service prowlarr.service \
-			flaresolverr.service; then \
-			echo "One or more Gluetun app services failed to start; recent unit diagnostics:"; \
-			systemctl --user status qbittorrent.service prowlarr.service \
-				flaresolverr.service --no-pager || true; \
-			journalctl --user -u qbittorrent.service -u prowlarr.service \
-				-u flaresolverr.service -n 80 --no-pager || true; \
-			exit 1; \
-		fi && \
-		systemctl --user enable --now gluetun-qb-vpn-monitor.timer'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags gluetun-qb
 
 gluetun-qb-down:
 	ssh william@192.168.0.129 '\
@@ -642,28 +565,10 @@ gluetun-qb-status:
 			--filter name=prowlarr --filter name=flaresolverr'
 
 gluetun-qb-env:
-	@test -s ./gluetun-qb/.env || { echo "Missing gluetun-qb/.env (copy .env.example and add Mullvad WireGuard credentials)"; exit 1; }
-	@chmod 600 ./gluetun-qb/.env
-	@set -eu; \
-	host=william@192.168.0.129; \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.gluetun-qb-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./gluetun-qb/.env "$$host:$$stage/.env"; \
-	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
-		install -m 0600 \"$$stage/.env\" \"\$$HOME/.config/gluetun-qb/.env\""
-	@echo "Uploaded rootless Gluetun credentials to ~/.config/gluetun-qb/.env"
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags gluetun-qb-env
 
 gluetun-qb-monitor-env:
-	@test -s ./gluetun-qb/.uptime-kuma-push.env || { echo "Missing gluetun-qb/.uptime-kuma-push.env (copy .uptime-kuma-push.env.example and add the Push monitor URL)"; exit 1; }
-	@chmod 600 ./gluetun-qb/.uptime-kuma-push.env
-	@set -eu; \
-	host=william@192.168.0.129; \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.gluetun-qb-monitor-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./gluetun-qb/.uptime-kuma-push.env "$$host:$$stage/.uptime-kuma-push.env"; \
-	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/gluetun-qb\" && \
-		install -m 0600 \"$$stage/.uptime-kuma-push.env\" \"\$$HOME/.config/gluetun-qb/.uptime-kuma-push.env\""
-	@echo "Uploaded Uptime Kuma Push URL to ~/.config/gluetun-qb/.uptime-kuma-push.env"
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags gluetun-qb-monitor-env
 
 # =============================================================================
 # Backup Management
@@ -919,51 +824,8 @@ vaultls-status:
 # Standalone database backup manager; database sources and backup destinations
 # are intentionally left for the user to configure in the application.
 databasement-env:
-	@test -s ./databasement/.env.databasement || { echo "Missing or empty databasement/.env.databasement (copy databasement/.env.example and configure it)"; exit 1; }
-	@chmod 0600 ./databasement/.env.databasement
-	@ssh william@192.168.0.129 'install -d -m 0700 "$$HOME/.config/databasement"'
-	@scp ./databasement/.env.databasement william@192.168.0.129:.config/databasement/.env.databasement.incoming
-	@ssh william@192.168.0.129 'set -eu; \
-		authelia_env="$$HOME/.config/authelia/.authelia.env"; \
-		databasement_env="$$HOME/.config/databasement/.databasement.env"; \
-		incoming="$$HOME/.config/databasement/.env.databasement.incoming"; \
-		chmod 0600 "$$incoming"; trap '\''rm -f "$$incoming"'\'' EXIT; \
-		test -s "$$authelia_env" || { echo "Missing $$authelia_env - configure Authelia first" >&2; exit 1; }; \
-		domain=$$(sed -n "s/^CADDY_DOMAIN=//p" "$$authelia_env"); \
-		case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in $$authelia_env" >&2; exit 1 ;; esac; \
-		case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot" >&2; exit 1 ;; esac; \
-		install -d -m 0700 "$$HOME/.config/databasement"; \
-		if test -e "$$databasement_env"; then \
-			grep -q "^APP_KEY=base64:" "$$databasement_env" || { echo "Existing Databasement environment file has no valid APP_KEY" >&2; exit 1; }; \
-			app_key=$$(sed -n "s/^APP_KEY=//p" "$$databasement_env" | head -n 1); \
-			echo "Existing Databasement APP_KEY retained"; \
-		else \
-			key=$$(podman run --rm docker.io/davidcrty/databasement:1.12 php artisan key:generate --show) && \
-			case "$$key" in base64:*) ;; *) echo "Databasement returned an invalid APP_KEY" >&2; exit 1 ;; esac && \
-			app_key="$$key"; \
-		fi; \
-		tmp=$$(mktemp "$$HOME/.config/databasement/.databasement.env.XXXXXXXX"); \
-		{ printf "APP_KEY=%s\\nDB_CONNECTION=sqlite\\nDB_DATABASE=/data/database.sqlite\\nENABLE_QUEUE_WORKER=true\\nAPP_URL=https://databasement.%s\\nTRUSTED_PROXIES=10.89.2.10/32\\n" "$$app_key" "$$domain"; cat "$$incoming"; } > "$$tmp"; \
-		install -m 0600 "$$tmp" "$$databasement_env"; rm -f "$$tmp"; \
-		echo "Synced databasement/.env.databasement (APP_KEY retained or generated)"'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags databasement-env
 
-databasement: databasement-env
-	@set -eu; \
-	test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - configure CADDY_DOMAIN first"; exit 1; }; \
-	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
-	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
-	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
-	sed "s/__CADDY_DOMAIN__/$$domain/g" ./databasement/databasement.container > /tmp/databasement.container; \
-	trap 'rm -f /tmp/databasement.container' EXIT; \
-	scp /tmp/databasement.container ./databasement/databasement-data.volume william@192.168.0.129:/tmp/; \
-	ssh -t william@192.168.0.129 '\
-		test -s "$$HOME/.config/databasement/.databasement.env" && \
-		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
-		install -m 0644 /tmp/databasement.container "$$HOME/.config/containers/systemd/databasement.container" && \
-		install -m 0644 /tmp/databasement-data.volume "$$HOME/.config/containers/systemd/databasement-data.volume" && \
-		rm -f /tmp/databasement.container /tmp/databasement-data.volume && \
-		systemctl --user daemon-reload && \
-		systemctl --user restart databasement.service && \
-		systemctl --user status databasement.service --no-pager \
-	'
+databasement:
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags databasement
 	$(MAKE) authelia

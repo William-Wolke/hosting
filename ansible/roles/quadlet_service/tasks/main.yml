@@ -157,9 +157,17 @@
   changed_when: false
   when: quadlet_required_volumes | length > 0
 
+- name: Pull required container images
+  ansible.builtin.command: "podman pull {{ item }}"
+  loop: "{{ quadlet_pull_images }}"
+  become: "{{ _quadlet_become }}"
+  environment: "{{ _quadlet_env }}"
+  when: quadlet_pull_images | length > 0
+
 - name: Deploy environment file
   ansible.builtin.copy:
-    src: "{{ quadlet_env_src }}"
+    src: "{{ quadlet_env_src if quadlet_env_content | length == 0 else omit }}"
+    content: "{{ quadlet_env_content if quadlet_env_content | length > 0 else omit }}"
     dest: "{{ quadlet_env_dest }}"
     mode: "0600"
     owner: "{{ 'root' if _quadlet_become else ansible_user }}"
@@ -168,7 +176,7 @@
   no_log: true
   notify: restart_service
   when:
-    - quadlet_env_src | length > 0
+    - quadlet_env_src | length > 0 or quadlet_env_content | length > 0
     - quadlet_env_dest | length > 0
 
 - name: Deploy shared Quadlet unit files
@@ -222,6 +230,7 @@
     - quadlet_extra_files | length > 0
     - item.notify_reload | default(false) | bool
     - item.notify_restart | default(false) | bool
+  no_log: "{{ item.no_log | default(false) | bool }}"
 
 - name: Deploy extra files (reload only)
   ansible.builtin.copy:
@@ -237,6 +246,7 @@
     - quadlet_extra_files | length > 0
     - item.notify_reload | default(false) | bool
     - not (item.notify_restart | default(false) | bool)
+  no_log: "{{ item.no_log | default(false) | bool }}"
 
 - name: Deploy extra files (restart only)
   ansible.builtin.copy:
@@ -252,6 +262,7 @@
     - quadlet_extra_files | length > 0
     - not (item.notify_reload | default(false) | bool)
     - item.notify_restart | default(false) | bool
+  no_log: "{{ item.no_log | default(false) | bool }}"
 
 - name: Deploy extra files (no notify)
   ansible.builtin.copy:
@@ -261,6 +272,7 @@
     mode: "{{ item.mode | default('0644') }}"
   loop: "{{ quadlet_extra_files }}"
   become: "{{ _quadlet_become }}"
+  no_log: "{{ item.no_log | default(false) | bool }}"
   when:
     - quadlet_extra_files | length > 0
     - not (item.notify_reload | default(false) | bool)

@@ -3,6 +3,7 @@ quadlet_scope: system                # 'system' (rootful) or 'user' (rootless)
 quadlet_units: []                    # unit files relative to quadlet_src_dir
 quadlet_shared_units: []             # list of { src: <abs path>, dest: <filename> }
 quadlet_env_src: ""                  # local .env file path (optional)
+quadlet_env_content: ""              # rendered env content (takes precedence over quadlet_env_src)
 quadlet_env_dest: ""                 # remote .env destination path (optional)
 quadlet_env_required_keys: []        # keys that must exist and be non-empty
 quadlet_env_exact_values: {}         # optional { KEY: expected_value } assertions
@@ -14,5 +15,6 @@ quadlet_ensure_dirs: []              # list of { path: <str>, mode: <str, option
 quadlet_extra_files: []              # list of { src: <abs>, dest: <abs>, mode: '0644', template_domain: false, notify_reload: false, notify_restart: false }
 quadlet_systemd_units: []            # optional list of units to start/restart (defaults to [quadlet_systemd_unit])
 quadlet_enabled_timers: []           # list of systemd timers to enable and start
+quadlet_pull_images: []               # optional list of container images to pull before starting
 quadlet_env_matching_keys: []        # list of { a: KEY1, b: KEY2 } that must be non-empty and identical
 quadlet_preflight_commands: []       # list of read-only remote commands that must succeed before deploying

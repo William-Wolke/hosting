@@ -292,3 +292,343 @@
             notify_reload: true
         quadlet_enabled_timers:
           - vaultwarden-backup.timer
+
+- name: Sync Redbot token
+  hosts: envy
+  gather_facts: true
+  tags: [redbot, redbot-env]
+  tasks:
+    - name: Check local Redbot token file
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../redbot/.redbot.env"
+      delegate_to: localhost
+      become: false
+      register: _redbot_env_stat
+
+    - name: Assert local Redbot token file exists and is non-empty
+      ansible.builtin.assert:
+        that:
+          - _redbot_env_stat.stat.exists
+          - _redbot_env_stat.stat.size > 0
+        fail_msg: "Missing or empty redbot/.redbot.env; copy .redbot.env.example and set TOKEN."
+
+    - name: Read local Redbot token file
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../../redbot/.redbot.env"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      register: _redbot_env_raw
+      when: _redbot_env_stat.stat.exists and _redbot_env_stat.stat.size > 0
+
+    - name: Validate Redbot token
+      ansible.builtin.assert:
+        that:
+          - "(_redbot_env_raw.content | b64decode).splitlines() | select('match', '^TOKEN=.') | list | length > 0"
+          - "'REPLACE_ME' not in (_redbot_env_raw.content | b64decode)"
+        fail_msg: "redbot/.redbot.env must contain a non-empty TOKEN and no REPLACE_ME placeholder."
+      no_log: true
+      when: _redbot_env_stat.stat.exists and _redbot_env_stat.stat.size > 0
+
+    - name: Install Redbot token
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/redbot"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Copy Redbot token
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../redbot/.redbot.env"
+        dest: "/home/{{ ansible_user }}/.config/redbot/redbot.env"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      no_log: true
+
+- name: Deploy Redbot (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [redbot]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: redbot
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../redbot"
+        quadlet_units:
+          - redbot.container
+          - redbot-data.volume
+        quadlet_enable_linger: true
+        quadlet_required_volumes:
+          - redbot-data
+        quadlet_env_src: "{{ playbook_dir }}/../../redbot/.redbot.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/redbot/redbot.env"
+        quadlet_env_required_keys:
+          - TOKEN
+        quadlet_ensure_dirs:
+          - path: "/home/{{ ansible_user }}/.config/containers/systemd/redbot.container.d"
+            mode: "0700"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../redbot/redbot.container.d/10-autostart.conf"
+            dest: "/home/{{ ansible_user }}/.config/containers/systemd/redbot.container.d/10-autostart.conf"
+            mode: "0644"
+            notify_reload: true
+        quadlet_preflight_commands:
+          - "test -d /media/sambashare/music/localtracks"
+          - "test -r /media/sambashare/music/localtracks"
+        quadlet_pull_images:
+          - docker.io/phasecorex/red-discordbot:latest@sha256:7770fef6accd5e81f217c0b81086e5f893168466d82f95c444228ddf1db9fe30
+
+- name: Sync Gluetun VPN credentials
+  hosts: envy
+  gather_facts: true
+  tags: [gluetun-qb, gluetun-qb-env]
+  tasks:
+    - name: Validate local Gluetun credentials file
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../../gluetun-qb/.env"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      register: _gluetun_env_raw
+
+    - name: Assert Gluetun credentials are configured
+      ansible.builtin.assert:
+        that:
+          - "(_gluetun_env_raw.content | b64decode).splitlines() | select('match', '^WIREGUARD_PRIVATE_KEY=.') | list | length > 0"
+          - "(_gluetun_env_raw.content | b64decode).splitlines() | select('match', '^WIREGUARD_ADDRESSES=.') | list | length > 0"
+          - "'REPLACE_ME' not in (_gluetun_env_raw.content | b64decode)"
+        fail_msg: "gluetun-qb/.env must contain configured WIREGUARD_PRIVATE_KEY and WIREGUARD_ADDRESSES values."
+      no_log: true
+
+    - name: Install Gluetun credentials
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/gluetun-qb"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Copy Gluetun credentials
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../gluetun-qb/.env"
+        dest: "/home/{{ ansible_user }}/.config/gluetun-qb/.env"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      no_log: true
+
+- name: Sync Gluetun Uptime Kuma monitor URL
+  hosts: envy
+  gather_facts: true
+  tags: [gluetun-qb, gluetun-qb-monitor-env]
+  tasks:
+    - name: Validate local Gluetun monitor env file
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../../gluetun-qb/.uptime-kuma-push.env"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      register: _gluetun_monitor_env_raw
+
+    - name: Assert Gluetun monitor URL is configured
+      ansible.builtin.assert:
+        that:
+          - "(_gluetun_monitor_env_raw.content | b64decode).splitlines() | select('match', '^UPTIME_KUMA_PUSH_URL=http[^ ]+$') | list | length > 0"
+          - "'REPLACE_WITH_MONITOR_TOKEN' not in (_gluetun_monitor_env_raw.content | b64decode)"
+        fail_msg: "gluetun-qb/.uptime-kuma-push.env must contain a configured UPTIME_KUMA_PUSH_URL."
+      no_log: true
+
+    - name: Install Gluetun monitor URL
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/gluetun-qb"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Copy Gluetun monitor URL
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../gluetun-qb/.uptime-kuma-push.env"
+        dest: "/home/{{ ansible_user }}/.config/gluetun-qb/.uptime-kuma-push.env"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      no_log: true
+
+- name: Deploy Gluetun and related applications (rootless Quadlets)
+  hosts: envy
+  gather_facts: true
+  tags: [gluetun-qb, gluetun-qb-up]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: gluetun
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../gluetun-qb"
+        quadlet_units:
+          - gluetun.container
+          - qbittorrent.container
+          - prowlarr.container
+          - flaresolverr.container
+        quadlet_enable_linger: true
+        quadlet_ensure_dirs:
+          - path: "/home/{{ ansible_user }}/.config/systemd/user"
+            mode: "0700"
+          - path: "/home/{{ ansible_user }}/.local/libexec"
+            mode: "0700"
+        quadlet_env_src: "{{ playbook_dir }}/../../gluetun-qb/.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/gluetun-qb/.env"
+        quadlet_env_required_keys:
+          - WIREGUARD_PRIVATE_KEY
+          - WIREGUARD_ADDRESSES
+        quadlet_systemd_units:
+          - gluetun.service
+          - qbittorrent.service
+          - prowlarr.service
+          - flaresolverr.service
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../gluetun-qb/.uptime-kuma-push.env"
+            dest: "/home/{{ ansible_user }}/.config/gluetun-qb/.uptime-kuma-push.env"
+            mode: "0600"
+            no_log: true
+          - src: "{{ playbook_dir }}/../../gluetun-qb/gluetun-qb-vpn-monitor.sh"
+            dest: "/home/{{ ansible_user }}/.local/libexec/gluetun-qb-vpn-monitor.sh"
+            mode: "0755"
+          - src: "{{ playbook_dir }}/../../gluetun-qb/gluetun-qb-vpn-monitor.service"
+            dest: "/home/{{ ansible_user }}/.config/systemd/user/gluetun-qb-vpn-monitor.service"
+            mode: "0644"
+            notify_reload: true
+          - src: "{{ playbook_dir }}/../../gluetun-qb/gluetun-qb-vpn-monitor.timer"
+            dest: "/home/{{ ansible_user }}/.config/systemd/user/gluetun-qb-vpn-monitor.timer"
+            mode: "0644"
+            notify_reload: true
+        quadlet_enabled_timers:
+          - gluetun-qb-vpn-monitor.timer
+        quadlet_pull_images:
+          - docker.io/curlimages/curl:latest
+
+- name: Prepare Databasement runtime environment
+  hosts: envy
+  gather_facts: true
+  tags: [databasement, databasement-env]
+  tasks:
+    - name: Validate Databasement domain
+      ansible.builtin.assert:
+        that:
+          - caddy_domain is defined
+          - caddy_domain is string
+          - "'.' in caddy_domain"
+          - caddy_domain is match('^[A-Za-z0-9.-]+$')
+        fail_msg: "caddy_domain must be defined, contain a dot, and match ^[A-Za-z0-9.-]+$."
+
+    - name: Read local Databasement OIDC environment
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../../databasement/.env.databasement"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      register: _databasement_input_raw
+
+    - name: Validate local Databasement OIDC settings
+      ansible.builtin.assert:
+        that:
+          - "(_databasement_input_raw.content | b64decode).splitlines() | select('match', '^OAUTH_OIDC_CLIENT_SECRET=.') | list | length > 0"
+          - "'REPLACE_ME' not in (_databasement_input_raw.content | b64decode)"
+        fail_msg: "databasement/.env.databasement must contain a configured OAUTH_OIDC_CLIENT_SECRET."
+      no_log: true
+
+    - name: Inspect existing Databasement runtime environment
+      ansible.builtin.stat:
+        path: "/home/{{ ansible_user }}/.config/databasement/.databasement.env"
+      register: _databasement_existing_env_stat
+
+    - name: Read existing Databasement runtime environment
+      ansible.builtin.slurp:
+        src: "/home/{{ ansible_user }}/.config/databasement/.databasement.env"
+      register: _databasement_existing_env_raw
+      no_log: true
+      when: _databasement_existing_env_stat.stat.exists
+
+    - name: Extract existing Databasement APP_KEY
+      ansible.builtin.set_fact:
+        _databasement_app_key_lines: "{{ (_databasement_existing_env_raw.content | b64decode).splitlines() | select('match', '^APP_KEY=base64:') | list }}"
+      no_log: true
+      when: _databasement_existing_env_stat.stat.exists
+
+    - name: Validate existing Databasement APP_KEY
+      ansible.builtin.assert:
+        that:
+          - _databasement_app_key_lines | length == 1
+        fail_msg: "Existing Databasement environment file has no valid APP_KEY."
+      no_log: true
+      when: _databasement_existing_env_stat.stat.exists
+
+    - name: Generate Databasement APP_KEY on first setup
+      ansible.builtin.command:
+        argv:
+          - podman
+          - run
+          - --rm
+          - docker.io/davidcrty/databasement:1.12
+          - php
+          - artisan
+          - key:generate
+          - --show
+      register: _databasement_generated_key
+      changed_when: false
+      no_log: true
+      check_mode: false
+      when: not _databasement_existing_env_stat.stat.exists
+
+    - name: Validate generated Databasement APP_KEY
+      ansible.builtin.assert:
+        that:
+          - _databasement_generated_key.stdout is match('^base64:.+')
+        fail_msg: "Databasement returned an invalid APP_KEY."
+      no_log: true
+      when: not _databasement_existing_env_stat.stat.exists
+
+    - name: Set Databasement runtime environment content
+      ansible.builtin.set_fact:
+        _databasement_app_key: "{{ _databasement_app_key_lines[0] | regex_replace('^APP_KEY=', '') if _databasement_existing_env_stat.stat.exists else _databasement_generated_key.stdout }}"
+        _databasement_oidc_env: "{{ _databasement_input_raw.content | b64decode }}"
+      no_log: true
+
+    - name: Ensure Databasement configuration directory exists
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/databasement"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Install Databasement runtime environment
+      ansible.builtin.copy:
+        content: "APP_KEY={{ _databasement_app_key }}\nDB_CONNECTION=sqlite\nDB_DATABASE=/data/database.sqlite\nENABLE_QUEUE_WORKER=true\nAPP_URL=https://databasement.{{ caddy_domain }}\nTRUSTED_PROXIES=10.89.2.10/32\n{{ _databasement_oidc_env }}"
+        dest: "/home/{{ ansible_user }}/.config/databasement/.databasement.env"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      no_log: true
+
+- name: Deploy Databasement (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [databasement]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: databasement
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../databasement"
+        quadlet_units:
+          - databasement.container
+          - databasement-data.volume
+        quadlet_domain_replace: true
+        quadlet_env_content: "APP_KEY={{ hostvars[inventory_hostname]._databasement_app_key }}\nDB_CONNECTION=sqlite\nDB_DATABASE=/data/database.sqlite\nENABLE_QUEUE_WORKER=true\nAPP_URL=https://databasement.{{ caddy_domain }}\nTRUSTED_PROXIES=10.89.2.10/32\n{{ hostvars[inventory_hostname]._databasement_oidc_env }}"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/databasement/.databasement.env"
+        quadlet_systemd_units:
+          - databasement.service
