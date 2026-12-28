@@ -26,7 +26,7 @@ DOCKER := docker --context envy
         gluetun-qb gluetun-qb-env gluetun-qb-monitor-env gluetun-qb-up gluetun-qb-down gluetun-qb-status \
         copyparty technitium tasks crafty tech coredns authentik-down homeassistant \
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
-	mealie mealie-env mealie-migrate mealie-status \
+	mealie mealie-env mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
 	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
 	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
@@ -87,7 +87,6 @@ help:
 	@echo "  immich-gpu-info  Show AMD GPU devices + gfx target for HSA_OVERRIDE_GFX_VERSION"
 	@echo "  mealie           Deploy Quadlet units for mealie"
 	@echo "  mealie-env       Upload the rootless Mealie environment file"
-	@echo "  mealie-migrate   Copy the rootful Mealie volume into rootless Podman"
 	@echo "  mealie-status    Show rootless Mealie service status"
 	@echo "  wg-easy          Deploy Quadlet units for wg-easy"
 	@echo "  wg-easy-env      Upload wg-easy/.wg-easy.env to /etc/wg-easy/.wg-easy.env"
@@ -834,10 +833,9 @@ mealie:
 	scp /tmp/mealie.container ./mealie/mealie-data.volume $(MEALIE_HOST):/tmp/; \
 	ssh -t $(MEALIE_HOST) '\
 		test -s "$$HOME/.config/mealie/.mealie.env" || { echo "Missing ~/.config/mealie/.mealie.env - run make mealie-env first"; exit 1; } && \
-		podman volume inspect mealie-data >/dev/null || { echo "Missing rootless mealie-data volume - run make mealie-migrate first"; exit 1; }; \
+		podman volume inspect mealie-data >/dev/null || { echo "Missing rootless mealie-data volume"; exit 1; }; \
 		sudo systemctl disable --now mealie.service 2>/dev/null || true; \
-		sudo mkdir -p /etc/mealie/rollback && \
-		for f in $(MEALIE_UNITS); do if sudo test -e /etc/containers/systemd/$$f; then sudo mv /etc/containers/systemd/$$f /etc/mealie/rollback/$$f; fi; done && \
+		sudo rm -f /etc/containers/systemd/mealie.container /etc/containers/systemd/mealie-data.volume && \
 		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
 		for f in $(MEALIE_UNITS); do install -m 0644 /tmp/$$f "$$HOME/.config/containers/systemd/$$f" && rm -f /tmp/$$f; done && \
 		sudo systemctl daemon-reload && \
@@ -871,20 +869,6 @@ mealie-env:
 		install -d -m 0700 "$$HOME/.config/mealie" && \
 		install -m 0600 /tmp/.mealie.env "$$HOME/.config/mealie/.mealie.env" && \
 		rm -f /tmp/.mealie.env \
-	'
-
-mealie-migrate:
-	scp ./mealie/scripts/migrate-volume.sh $(MEALIE_HOST):/tmp/mealie-migrate-volume.sh
-	ssh -t $(MEALIE_HOST) '\
-		sudo systemctl stop mealie.service && \
-		install -d -m 0700 "$$HOME/.local/bin" && \
-		install -m 0755 /tmp/mealie-migrate-volume.sh "$$HOME/.local/bin/mealie-migrate-volume.sh" && \
-		rm -f /tmp/mealie-migrate-volume.sh && \
-		if "$$HOME/.local/bin/mealie-migrate-volume.sh" migrate; then \
-		  :; \
-		else \
-		  sudo systemctl start mealie.service; exit 1; \
-		fi \
 	'
 
 mealie-status:

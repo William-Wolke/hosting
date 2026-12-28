@@ -284,22 +284,14 @@ Deploy or update the authentication and Mealie configuration:
 make authelia-env
 make authelia
 make mealie-env
-make mealie-migrate
 make mealie
 make authelia-status
 ```
 
-`make mealie-migrate` stops the rootful service, archives the rootful Podman
-`mealie-data` volume under `~/.local/share/mealie-migration-backup`, and copies
-it into the rootless `william` volume of the same name. The source volume is
-retained for rollback. `make mealie` then retires the rootful Quadlet files into
-`/etc/mealie/rollback/`, installs and starts Mealie as a user service, and
-reloads Caddy. To roll back, disable and stop the user service, move its two
-Quadlet files out of `~/.config/containers/systemd/`, restore the saved files
-from `/etc/mealie/rollback/` to `/etc/containers/systemd/`, reload systemd, and
-start the system service. The original rootful volume remains available.
-The host's nightly rootful Podman backup does not include this rootless volume;
-the migration archive is a one-time backup.
+Mealie runs as a rootless user service for `william`. `make mealie` installs the
+user Quadlet, removes any retired rootful Mealie Quadlets, starts the user
+service, and reloads Caddy. The nightly Podman backup job includes the rootless
+Mealie data volume.
 
 Rootless Mealie publishes port `9925` on the `proxy-net` host gateway
 (`10.89.2.1:9925`), and the rootful Caddy route uses that endpoint. Mealie

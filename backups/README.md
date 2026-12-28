@@ -7,8 +7,8 @@ The script backs up rootful Podman volumes labeled `backup=true` and Mealie's
 rootless `mealie-data` volume owned by `william`. It stops Mealie during export,
 verifies each archive, restores services that were running, and sends a success
 or failure heartbeat to Uptime Kuma. The rootless Mealie archive is named
-`rootless-william-mealie-data.tar.gz` to distinguish it from the retained
-rootful volume with the same name.
+`rootless-william-mealie-data.tar.gz` to distinguish it from rootful Podman
+volume archives.
 
 ## Add a Uptime Kuma Push monitor
 
