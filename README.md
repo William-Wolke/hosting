@@ -256,6 +256,14 @@ as the LLDAP account. Newly created OIDC accounts receive the normal member
 role; membership in `databasement-users` grants access through Authelia, not
 Databasement administrator privileges.
 
+Databasement resolves `auth.$CADDY_DOMAIN` to the host gateway (`10.89.2.1`)
+inside its rootless container so server-side OIDC discovery reaches Caddy's
+private Authelia route. Caddy sees these requests from the rootless Podman
+gateway (`10.89.1.1`), which is allowed on the `auth` route. Its OIDC client
+uses `client_secret_post`, matching Databasement's token exchange. PKCE is not
+required because Databasement does not send a PKCE challenge; the client
+remains confidential and authenticates with its secret.
+
 Create a separate OIDC client secret and hash with the pinned Authelia image:
 
 ```bash

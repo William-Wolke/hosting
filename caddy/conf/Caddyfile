@@ -56,7 +56,8 @@
 	}
 
 	# OIDC clients resolve the public Authelia issuer to Caddy's internal address.
-	@local remote_ip 192.168.0.0/24 10.8.0.0/24 10.89.2.0/24
+	# Rootless Podman requests arrive through its host gateway at 10.89.1.1.
+	@local remote_ip 192.168.0.0/24 10.8.0.0/24 10.89.1.1/32 10.89.2.0/24
 
 	handle @local {
 		route {

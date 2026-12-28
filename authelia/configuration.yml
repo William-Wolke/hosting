@@ -70,8 +70,6 @@ identity_providers:
         client_secret: '{{ fileContent "/config/databasement-client-secret.hash" | trim }}'
         public: false
         authorization_policy: 'databasement'
-        require_pkce: true
-        pkce_challenge_method: 'S256'
         redirect_uris:
           - 'https://databasement.__CADDY_DOMAIN__/oauth/oidc/callback'
         scopes:
@@ -83,7 +81,7 @@ identity_providers:
           - 'code'
         grant_types:
           - 'authorization_code'
-        token_endpoint_auth_method: 'client_secret_basic'
+        token_endpoint_auth_method: 'client_secret_post'
       - client_id: 'homeassistant'
         client_name: 'Home Assistant'
         public: true
