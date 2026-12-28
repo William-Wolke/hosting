@@ -29,7 +29,8 @@ DOCKER := docker --context envy
 	mealie mealie-env mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
 	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
-	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup
+	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup \
+	databasement databasement-env
 	
 # =============================================================================
 # Help
@@ -93,6 +94,8 @@ help:
 	@echo "  wg-easy-status   Show wg-easy service status"
 	@echo "  music-assistant        Deploy Music Assistant Quadlet units"
 	@echo "  music-assistant-status Show Music Assistant service status"
+	@echo "  databasement    Deploy rootless Databasement on 127.0.0.1:2226"
+	@echo "  databasement-env Generate Databasement's persistent application key"
 	@echo ""
 	@echo "Note: gluetun-qb uses rootless Podman Quadlets to share Gluetun's network namespace."
 
@@ -1061,4 +1064,32 @@ vaultls-status:
 	ssh -t william@192.168.0.129 '\
 		sudo systemctl status vaultls.service --no-pager && \
 		sudo podman ps --filter name=vaultls \
+	'
+
+# Standalone database backup manager; database sources and backup destinations
+# are intentionally left for the user to configure in the application.
+databasement-env:
+	ssh -t william@192.168.0.129 'set -eu; \
+		install -d -m 0700 "$$HOME/.config/databasement"; \
+		if test -e "$$HOME/.config/databasement/.databasement.env"; then \
+			grep -q "^APP_KEY=base64:" "$$HOME/.config/databasement/.databasement.env" || { echo "Existing Databasement environment file has no valid APP_KEY" >&2; exit 1; }; \
+			echo "Existing Databasement APP_KEY retained"; \
+		else \
+			key=$$(podman run --rm docker.io/davidcrty/databasement:1.12 php artisan key:generate --show) && \
+			case "$$key" in base64:*) ;; *) echo "Databasement returned an invalid APP_KEY" >&2; exit 1 ;; esac && \
+			{ printf "APP_URL=http://localhost:2226\\nAPP_KEY=%s\\nDB_CONNECTION=sqlite\\nDB_DATABASE=/data/database.sqlite\\nENABLE_QUEUE_WORKER=true\\n" "$$key"; } | install -m 0600 /dev/stdin "$$HOME/.config/databasement/.databasement.env" && \
+			echo "Generated and installed ~/.config/databasement/.databasement.env"; \
+		fi'
+
+databasement: databasement-env
+	scp ./databasement/databasement.container ./databasement/databasement-data.volume william@192.168.0.129:/tmp/
+	ssh -t william@192.168.0.129 '\
+		test -s "$$HOME/.config/databasement/.databasement.env" && \
+		install -d -m 0700 "$$HOME/.config/containers/systemd" && \
+		install -m 0644 /tmp/databasement.container "$$HOME/.config/containers/systemd/databasement.container" && \
+		install -m 0644 /tmp/databasement-data.volume "$$HOME/.config/containers/systemd/databasement-data.volume" && \
+		rm -f /tmp/databasement.container /tmp/databasement-data.volume && \
+		systemctl --user daemon-reload && \
+		systemctl --user start databasement.service && \
+		systemctl --user status databasement.service --no-pager \
 	'

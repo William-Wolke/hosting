@@ -1,0 +1,25 @@
+[Unit]
+Description=Databasement database backup manager
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=%h/.config/databasement
+
+[Container]
+ContainerName=databasement
+Image=docker.io/davidcrty/databasement:1.12
+UserNS=keep-id
+User=1000:1000
+PublishPort=127.0.0.1:2226:2226
+Volume=databasement-data.volume:/data:Z,U
+Environment=PUID=1000
+Environment=PGID=1000
+EnvironmentFile=%h/.config/databasement/.databasement.env
+LogDriver=journald
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target
