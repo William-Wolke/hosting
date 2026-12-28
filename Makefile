@@ -843,7 +843,7 @@ mealie:
 		sudo systemctl daemon-reload && \
 		sudo loginctl enable-linger william && \
 		systemctl --user daemon-reload && \
-		systemctl --user enable --now mealie.service && \
+		systemctl --user start mealie.service && \
 		systemctl --user status mealie.service --no-pager \
 	'
 	$(MAKE) caddy-reload
