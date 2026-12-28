@@ -302,16 +302,7 @@ LLDAP_UNITS := lldap.container lldap-data.volume authelia-lldap.network
 AUTHELIA_HOST := william@192.168.0.129
 
 lldap:
-	scp $(addprefix ./lldap/,$(LLDAP_UNITS)) $(AUTHELIA_HOST):/tmp/
-	ssh -t $(AUTHELIA_HOST) '\
-		test -s "$$HOME/.config/lldap/.lldap.env" || { echo "Missing ~/.config/lldap/.lldap.env - run make lldap-env first"; exit 1; }; \
-		install -d -m 0700 "$$HOME/.config/lldap" "$$HOME/.config/containers/systemd" && \
-		install -m 0644 /tmp/lldap.container /tmp/lldap-data.volume /tmp/authelia-lldap.network "$$HOME/.config/containers/systemd/" && \
-		rm -f /tmp/lldap.container /tmp/lldap-data.volume /tmp/authelia-lldap.network && \
-		sudo loginctl enable-linger william && \
-		systemctl --user daemon-reload && \
-		systemctl --user restart lldap.service'
-	$(MAKE) caddy-reload
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags lldap
 
 lldap-env:
 	@test -s ./lldap/.lldap.env || { echo "Missing ./lldap/.lldap.env (copy .lldap.env.example and set the base DN and secrets)"; exit 1; }
@@ -872,19 +863,7 @@ mealie-status:
 	'
 
 wg-easy:
-	scp ./wg-easy/wg-easy.container ./wg-easy/wg-easy-data.volume \
-		./caddy/proxy-net.network william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/wg-easy/.wg-easy.env || { echo "Missing /etc/wg-easy/.wg-easy.env - run make wg-easy-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd /etc/wg-easy && \
-		sudo install -Dm644 /tmp/proxy-net.network /etc/containers/systemd/proxy-net.network && \
-		sudo install -Dm644 /tmp/wg-easy.container /etc/containers/systemd/wg-easy.container && \
-		sudo install -Dm644 /tmp/wg-easy-data.volume /etc/containers/systemd/wg-easy-data.volume && \
-		rm -f /tmp/wg-easy.container /tmp/wg-easy-data.volume /tmp/proxy-net.network && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart wg-easy.service && \
-		sudo systemctl status wg-easy.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags wg-easy
 wg-easy-env:
 	@test -s ./wg-easy/.wg-easy.env || { echo "Missing or empty wg-easy/.wg-easy.env (see wg-easy/wg-easy.env.example)"; exit 1; }
 	@chmod 600 ./wg-easy/.wg-easy.env
@@ -909,21 +888,7 @@ wg-easy-status:
 DUCKDNS_HOST := william@192.168.0.129
 
 duckdns:
-	@test -s ./duckdns/.duckdns.env || { echo "Missing ./duckdns/.duckdns.env - copy duckdns/.duckdns.env.example and configure it"; exit 1; }
-	scp ./duckdns/duckdns.container $(DUCKDNS_HOST):/tmp/
-	ssh -t $(DUCKDNS_HOST) '\
-		test -s "$$HOME/.config/duckdns/.duckdns.env" || { echo "Missing ~/.config/duckdns/.duckdns.env - run make duckdns-env first"; exit 1; } && \
-		install -d -m 0700 "$$HOME/.config/duckdns" "$$HOME/.config/containers/systemd" && \
-		install -m 0644 /tmp/duckdns.container "$$HOME/.config/containers/systemd/duckdns.container" && \
-		rm -f /tmp/duckdns.container && \
-		sudo loginctl enable-linger william && \
-		systemctl --user daemon-reload && \
-		if sudo systemctl cat duckdns.service >/dev/null 2>&1; then sudo systemctl disable --now duckdns.service; fi && \
-		sudo rm -f /etc/containers/systemd/duckdns.container && \
-		sudo systemctl daemon-reload && \
-		systemctl --user restart duckdns.service && \
-		systemctl --user status duckdns.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags duckdns
 
 duckdns-env:
 	@test -s ./duckdns/.duckdns.env || { echo "Missing or empty duckdns/.duckdns.env (copy duckdns/.duckdns.env.example)"; exit 1; }
@@ -985,17 +950,7 @@ uptime-kuma-status:
 .PHONY: music-assistant music-assistant-status
 
 music-assistant:
-	scp ./music-assistant/music-assistant.container \
-		./music-assistant/music-assistant-data.volume \
-		william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo install -Dm644 /tmp/music-assistant.container /etc/containers/systemd/music-assistant.container && \
-		sudo install -Dm644 /tmp/music-assistant-data.volume /etc/containers/systemd/music-assistant-data.volume && \
-		rm -f /tmp/music-assistant.container /tmp/music-assistant-data.volume && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart music-assistant.service && \
-		sudo systemctl status music-assistant.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags music-assistant
 
 music-assistant-status:
 	ssh -t william@192.168.0.129 '\
@@ -1014,17 +969,7 @@ vaultls-help:
 	@echo "  vaultls-status    Show VaulTLS service status"
 
 vaultls:
-	scp $(addprefix ./vaultls/,$(VAULTLS_UNITS)) \
-		./caddy/proxy-net.network william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/vaultls/.vaultls.env || { echo "Missing /etc/vaultls/.vaultls.env - run make vaultls-env first"; exit 1; } && \
-		sudo mkdir -p /etc/containers/systemd && \
-		sudo install -Dm644 /tmp/proxy-net.network /etc/containers/systemd/proxy-net.network && \
-		for f in $(VAULTLS_UNITS); do sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; done && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart vaultls.service && \
-		sudo systemctl status vaultls.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags vaultls
 
 vaultls-env:
 	@test -s ./vaultls/.vaultls.env || { echo "Missing or empty vaultls/.vaultls.env (copy vaultls/.vaultls.env.example and set the API secret)"; exit 1; }
@@ -1078,7 +1023,14 @@ databasement-env:
 		echo "Synced databasement/.env.databasement (APP_KEY retained or generated)"'
 
 databasement: databasement-env
-	scp ./databasement/databasement.container ./databasement/databasement-data.volume william@192.168.0.129:/tmp/
+	@set -eu; \
+	test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env - configure CADDY_DOMAIN first"; exit 1; }; \
+	domain=$$(sed -n 's/^CADDY_DOMAIN=//p' ./authelia/.authelia.env); \
+	case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1 ;; esac; \
+	case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac; \
+	sed "s/__CADDY_DOMAIN__/$$domain/g" ./databasement/databasement.container > /tmp/databasement.container; \
+	trap 'rm -f /tmp/databasement.container' EXIT; \
+	scp /tmp/databasement.container ./databasement/databasement-data.volume william@192.168.0.129:/tmp/; \
 	ssh -t william@192.168.0.129 '\
 		test -s "$$HOME/.config/databasement/.databasement.env" && \
 		install -d -m 0700 "$$HOME/.config/containers/systemd" && \

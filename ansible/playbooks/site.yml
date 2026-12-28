@@ -49,5 +49,96 @@
           OIDC_GROUPS_CLAIM: "groups"
           OIDC_CONFIGURATION_URL: "https://auth.{{ caddy_domain }}/.well-known/openid-configuration"
 
+- name: Deploy VaulTLS (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [vaultls]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: vaultls
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../vaultls"
+        quadlet_units:
+          - vaultls.container
+          - vaultls-data.volume
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../caddy/proxy-net.network"
+            dest: proxy-net.network
         quadlet_env_src: "{{ playbook_dir }}/../../vaultls/.vaultls.env"
         quadlet_env_dest: /etc/vaultls/.vaultls.env
+
+- name: Deploy wg-easy (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [wg-easy]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: wg-easy
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../wg-easy"
+        quadlet_units:
+          - wg-easy.container
+          - wg-easy-data.volume
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../caddy/proxy-net.network"
+            dest: proxy-net.network
+        quadlet_env_src: "{{ playbook_dir }}/../../wg-easy/.wg-easy.env"
+        quadlet_env_dest: /etc/wg-easy/.wg-easy.env
+
+- name: Deploy Music Assistant (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [music-assistant]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: music-assistant
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../music-assistant"
+        quadlet_units:
+          - music-assistant.container
+          - music-assistant-data.volume
+
+- name: Deploy DuckDNS (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [duckdns]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: duckdns
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../duckdns"
+        quadlet_units:
+          - duckdns.container
+        quadlet_enable_linger: true
+        quadlet_env_src: "{{ playbook_dir }}/../../duckdns/.duckdns.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/duckdns/.duckdns.env"
+        quadlet_env_required_keys:
+          - SUBDOMAINS
+          - TOKEN
+
+- name: Deploy LLDAP (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [lldap]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: lldap
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../lldap"
+        quadlet_units:
+          - lldap.container
+          - lldap-data.volume
+          - authelia-lldap.network
+        quadlet_enable_linger: true
+        quadlet_env_src: "{{ playbook_dir }}/../../lldap/.lldap.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/lldap/.lldap.env"
+        quadlet_env_required_keys:
+          - LLDAP_JWT_SECRET
+          - LLDAP_KEY_SEED
+          - LLDAP_LDAP_BASE_DN
+          - LLDAP_LDAP_USER_PASS
