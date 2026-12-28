@@ -4,9 +4,16 @@ umask 077
 
 BACKUP_ROOT="/mnt/storage-box-1/backups/podman-volumes"
 ACTIVE_SERVICES=()
+ACTIVE_USER_SERVICES=()
 PARTIAL_FILE=""
 BACKUP_DIR=""
 LOG_FILE=""
+ROOTLESS_USER="william"
+ROOTLESS_UID="1000"
+ROOTLESS_HOME="/home/william"
+ROOTLESS_RUNTIME_DIR="/run/user/${ROOTLESS_UID}"
+ROOTLESS_VOLUME="mealie-data"
+ROOTLESS_SERVICE="mealie.service"
 
 if (( EUID != 0 )); then
     echo "Run this script as root for rootful Podman and systemd." >&2
@@ -63,6 +70,23 @@ cleanup() {
         done
     fi
 
+    if (( ${#ACTIVE_USER_SERVICES[@]} > 0 )); then
+        log "Restoring rootless services for ${ROOTLESS_USER}: ${ACTIVE_USER_SERVICES[*]}"
+
+        if ! rootless_systemctl start "${ACTIVE_USER_SERVICES[@]}" >>"$LOG_FILE" 2>&1; then
+            log "ERROR: one or more rootless services failed to start."
+            status=1
+        fi
+
+        for unit in "${ACTIVE_USER_SERVICES[@]}"; do
+            state=$(rootless_systemctl show "$unit" --property=ActiveState --value)
+            if [[ "$state" != active ]]; then
+                log "ERROR: rootless $unit is $state; manual recovery required."
+                status=1
+            fi
+        done
+    fi
+
     if [[ -n "${UPTIME_KUMA_PUSH_URL:-}" ]]; then
         if (( status == 0 )); then
             push_status=up
@@ -110,7 +134,8 @@ array_add_unique() {
 
 log "Starting backup."
 
-# Only volumes explicitly labeled backup=true are included.
+# Rootful volumes use the backup=true label. Mealie's rootless volume is
+# selected separately below because rootful Podman cannot see user volumes.
 if ! volume_list=$(podman volume ls \
     --filter "label=backup=true" \
     --format '{{.Name}}' 2>>"$LOG_FILE"); then
@@ -124,11 +149,10 @@ while IFS= read -r volume; do
 done <<<"$volume_list"
 
 if (( ${#VOLUMES[@]} == 0 )); then
-    log "No volumes found with backup=true label."
-    exit 0
+    log "No rootful volumes found with backup=true."
+else
+    log "Rootful volumes selected for backup: ${VOLUMES[*]}"
 fi
-
-log "Volumes selected for backup: ${VOLUMES[*]}"
 
 # Map running containers to systemd units and collect services required
 # for selected volumes. Podman containers managed by Quadlet commonly
@@ -287,5 +311,81 @@ for volume in "${VOLUMES[@]}"; do
     log "Saved: $archive"
 done
 
-log "All archives written to $BACKUP_DIR"
+rootless_run() {
+    runuser -u "$ROOTLESS_USER" -- env \
+        HOME="$ROOTLESS_HOME" \
+        USER="$ROOTLESS_USER" \
+        LOGNAME="$ROOTLESS_USER" \
+        XDG_RUNTIME_DIR="$ROOTLESS_RUNTIME_DIR" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$ROOTLESS_RUNTIME_DIR/bus" \
+        "$@"
+}
+
+rootless_podman() {
+    rootless_run podman "$@"
+}
+
+rootless_systemctl() {
+    rootless_run systemctl --user "$@"
+}
+
+backup_rootless_mealie() {
+    local load_state state writers archive
+
+    if ! rootless_podman volume inspect "$ROOTLESS_VOLUME" >/dev/null 2>>"$LOG_FILE"; then
+        log "Rootless volume $ROOTLESS_VOLUME for $ROOTLESS_USER is not present; skipping it."
+        return 0
+    fi
+
+    load_state=$(rootless_systemctl show "$ROOTLESS_SERVICE" --property=LoadState --value)
+    [[ "$load_state" == loaded ]] ||
+        die "Rootless $ROOTLESS_SERVICE is not loaded; refusing to back up $ROOTLESS_VOLUME."
+
+    state=$(rootless_systemctl show "$ROOTLESS_SERVICE" --property=ActiveState --value)
+    case "$state" in
+        active)
+            ACTIVE_USER_SERVICES+=("$ROOTLESS_SERVICE")
+            log "Stopping rootless service $ROOTLESS_SERVICE before backing up $ROOTLESS_VOLUME."
+            rootless_systemctl stop "$ROOTLESS_SERVICE" >>"$LOG_FILE" 2>&1 ||
+                die "Could not stop rootless $ROOTLESS_SERVICE."
+            state=$(rootless_systemctl show "$ROOTLESS_SERVICE" --property=ActiveState --value)
+            [[ "$state" == inactive ]] ||
+                die "Rootless $ROOTLESS_SERVICE did not stop cleanly: state=$state."
+            ;;
+        inactive|failed)
+            log "Rootless $ROOTLESS_SERVICE was already stopped; leaving it stopped."
+            ;;
+        *)
+            die "Rootless $ROOTLESS_SERVICE is $state; retry when service operations have finished."
+            ;;
+    esac
+
+    writers=$(rootless_podman ps -q --filter "volume=$ROOTLESS_VOLUME") ||
+        die "Cannot check rootless containers using $ROOTLESS_VOLUME."
+    [[ -z "$writers" ]] ||
+        die "Rootless containers still use $ROOTLESS_VOLUME after stopping $ROOTLESS_SERVICE."
+
+    archive="$BACKUP_DIR/rootless-${ROOTLESS_USER}-${ROOTLESS_VOLUME}.tar.gz"
+    PARTIAL_FILE="${archive}.partial"
+    log "Backing up rootless volume $ROOTLESS_VOLUME for $ROOTLESS_USER."
+
+    if ! rootless_podman volume export "$ROOTLESS_VOLUME" 2>>"$LOG_FILE" |
+        gzip >"$PARTIAL_FILE" 2>>"$LOG_FILE"; then
+        die "Export failed for rootless volume $ROOTLESS_VOLUME."
+    fi
+
+    writers=$(rootless_podman ps -q --filter "volume=$ROOTLESS_VOLUME") ||
+        die "Cannot verify rootless containers using $ROOTLESS_VOLUME."
+    [[ -z "$writers" ]] ||
+        die "A rootless container restarted while exporting $ROOTLESS_VOLUME."
+
+    gzip -t "$PARTIAL_FILE" 2>>"$LOG_FILE" ||
+        die "Archive verification failed for rootless volume $ROOTLESS_VOLUME."
+    mv -- "$PARTIAL_FILE" "$archive"
+    PARTIAL_FILE=""
+    log "Saved rootless volume archive: $archive"
+}
+
+backup_rootless_mealie
+log "All selected rootful and rootless archives written to $BACKUP_DIR"
 # The EXIT trap restores the originally active services.

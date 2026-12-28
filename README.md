@@ -284,18 +284,34 @@ Deploy or update the authentication and Mealie configuration:
 make authelia-env
 make authelia
 make mealie-env
+make mealie-migrate
 make mealie
 make authelia-status
 ```
 
-The Mealie container resolves the public Authelia hostname to Caddy's fixed
-`proxy-net` address for server-side OIDC requests. Only the `auth` Caddy route
-allows requests from that private container network; the other private proxy
-routes remain restricted to LAN and WireGuard clients. Mealie trusts forwarded
-headers only from Caddy's fixed container address so generated OIDC callback
-URLs use HTTPS. Verify that authorized users can sign in through OIDC, OIDC
-sign-in is rejected for users outside the configured LLDAP group, admins receive
-the Mealie admin role, and the local login option still works.
+`make mealie-migrate` stops the rootful service, archives the rootful Podman
+`mealie-data` volume under `~/.local/share/mealie-migration-backup`, and copies
+it into the rootless `william` volume of the same name. The source volume is
+retained for rollback. `make mealie` then retires the rootful Quadlet files into
+`/etc/mealie/rollback/`, installs and starts Mealie as a user service, and
+reloads Caddy. To roll back, disable and stop the user service, move its two
+Quadlet files out of `~/.config/containers/systemd/`, restore the saved files
+from `/etc/mealie/rollback/` to `/etc/containers/systemd/`, reload systemd, and
+start the system service. The original rootful volume remains available.
+The host's nightly rootful Podman backup does not include this rootless volume;
+the migration archive is a one-time backup.
+
+Rootless Mealie publishes port `9925` on the `proxy-net` host gateway
+(`10.89.2.1:9925`), and the rootful Caddy route uses that endpoint. Mealie
+resolves the public Authelia hostname to the same gateway so server-side OIDC
+discovery returns through Caddy. Only the `auth` Caddy route allows requests
+from `proxy-net`; the other private proxy routes remain restricted to LAN and
+WireGuard clients. Mealie trusts forwarded headers only from Caddy's fixed
+container address so generated OIDC callback URLs use HTTPS. Verify that
+authorized users can sign in through OIDC, OIDC sign-in is rejected for users
+outside the configured LLDAP group, admins receive the Mealie admin role, and
+the local login option still works.
+
 ### Immich OIDC authentication
 
 Immich uses Authelia OIDC while Caddy keeps `immich.$CADDY_DOMAIN` restricted

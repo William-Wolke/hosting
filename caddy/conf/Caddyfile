@@ -144,7 +144,7 @@
 # Private services, restricted to LAN and WireGuard IP ranges
 mealie.{$CADDY_DOMAIN} {
 	import tls_dns
-	import private_proxy mealie:9000
+	import private_proxy 10.89.2.1:9925
 }
 
 uptime.{$CADDY_DOMAIN} {
