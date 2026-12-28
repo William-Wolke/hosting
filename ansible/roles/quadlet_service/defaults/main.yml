@@ -18,3 +18,4 @@ quadlet_enabled_timers: []           # list of systemd timers to enable and star
 quadlet_pull_images: []               # optional list of container images to pull before starting
 quadlet_env_matching_keys: []        # list of { a: KEY1, b: KEY2 } that must be non-empty and identical
 quadlet_preflight_commands: []       # list of read-only remote commands that must succeed before deploying
+quadlet_validation_commands: []      # list of { argv: [...] } commands run after copies and before handlers

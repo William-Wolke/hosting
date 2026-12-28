@@ -632,3 +632,424 @@
         quadlet_env_dest: "/home/{{ ansible_user }}/.config/databasement/.databasement.env"
         quadlet_systemd_units:
           - databasement.service
+
+- name: Validate Authelia client hashes
+  hosts: localhost
+  gather_facts: false
+  tags: [authelia, authelia-env, authelia-secret-check]
+  vars:
+    _authelia_hash_paths:
+      - "{{ playbook_dir }}/../../authelia/.mealie-client-secret.hash"
+      - "{{ playbook_dir }}/../../authelia/.immich-client-secret.hash"
+      - "{{ playbook_dir }}/../../authelia/.databasement-client-secret.hash"
+  tasks:
+    - name: Read local Authelia OIDC client hashes
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: "{{ _authelia_hash_paths }}"
+      register: _authelia_hash_files
+      no_log: true
+
+    - name: Validate each Authelia OIDC client hash
+      ansible.builtin.assert:
+        that:
+          - (item.content | b64decode).splitlines() | length == 1
+          - (item.content | b64decode).split('$') | length == 5
+          - (item.content | b64decode).split('$')[1] == 'pbkdf2-sha512'
+          - (item.content | b64decode).split('$')[2] is match('^[0-9]+$')
+          - (item.content | b64decode).split('$')[3] is match('^[A-Za-z0-9./]{22}$')
+          - (item.content | b64decode).split('$')[4] is match('^[A-Za-z0-9./]{86}$')
+        fail_msg: "An Authelia OIDC client hash is missing or invalid; provide one unwrapped PBKDF2-SHA512 digest line."
+      loop: "{{ _authelia_hash_files.results }}"
+      no_log: true
+
+- name: Sync Authelia environment and client hashes
+  hosts: envy
+  gather_facts: true
+  tags: [authelia, authelia-env]
+  tasks:
+    - name: Read local Authelia environment
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/../../authelia/.authelia.env"
+      delegate_to: localhost
+      become: false
+      register: _authelia_env_raw
+      no_log: true
+
+    - name: Validate local Authelia environment
+      ansible.builtin.assert:
+        that:
+          - caddy_domain is defined
+          - caddy_domain is string
+          - "'.' in caddy_domain"
+          - caddy_domain is match('^[A-Za-z0-9.-]+$')
+          - "('CADDY_DOMAIN=' ~ caddy_domain) in (_authelia_env_raw.content | b64decode).splitlines()"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^CADDY_DOMAIN=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_SESSION_SECRET=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_STORAGE_ENCRYPTION_KEY=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_NOTIFIER_SMTP_ADDRESS=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_NOTIFIER_SMTP_USERNAME=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_NOTIFIER_SMTP_PASSWORD=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_NOTIFIER_SMTP_SENDER=.') | list | length > 0"
+          - "(_authelia_env_raw.content | b64decode).splitlines() | select('match', '^AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS=.') | list | length > 0"
+          - "'REPLACE_ME' not in (_authelia_env_raw.content | b64decode)"
+          - "'AUTHELIA_OIDC_MEALIE_CLIENT_SECRET_HASH=' not in (_authelia_env_raw.content | b64decode)"
+          - "'AUTHELIA_JWT_SECRET=' not in (_authelia_env_raw.content | b64decode)"
+        fail_msg: "authelia/.authelia.env is missing required settings or contains an obsolete/placeholder key."
+      no_log: true
+
+    - name: Ensure Authelia configuration directory exists
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/authelia"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Install Authelia environment and client hashes
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/home/{{ ansible_user }}/.config/authelia/{{ item.dest }}"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      loop:
+        - src: "{{ playbook_dir }}/../../authelia/.authelia.env"
+          dest: .authelia.env
+        - src: "{{ playbook_dir }}/../../authelia/.mealie-client-secret.hash"
+          dest: mealie-client-secret.hash
+        - src: "{{ playbook_dir }}/../../authelia/.immich-client-secret.hash"
+          dest: immich-client-secret.hash
+        - src: "{{ playbook_dir }}/../../authelia/.databasement-client-secret.hash"
+          dest: databasement-client-secret.hash
+      no_log: true
+
+- name: Deploy Authelia (rootless Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [authelia]
+  pre_tasks:
+    - name: Ensure Authelia configuration directory exists for OIDC key
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/authelia"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0700"
+
+    - name: Generate Authelia OIDC signing key if missing
+      ansible.builtin.shell:
+        cmd: "umask 077 && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /home/{{ ansible_user }}/.config/authelia/oidc-private.pem"
+        creates: "/home/{{ ansible_user }}/.config/authelia/oidc-private.pem"
+      no_log: true
+
+    - name: Set OIDC signing key permissions
+      ansible.builtin.file:
+        path: "/home/{{ ansible_user }}/.config/authelia/oidc-private.pem"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+        state: file
+
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: authelia
+        quadlet_scope: user
+        quadlet_src_dir: "{{ playbook_dir }}/../../authelia"
+        quadlet_units:
+          - authelia.container
+          - authelia-data.volume
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../lldap/authelia-lldap.network"
+            dest: authelia-lldap.network
+        quadlet_enable_linger: true
+        quadlet_env_src: "{{ playbook_dir }}/../../authelia/.authelia.env"
+        quadlet_env_dest: "/home/{{ ansible_user }}/.config/authelia/.authelia.env"
+        quadlet_env_required_keys:
+          - CADDY_DOMAIN
+          - AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET
+          - AUTHELIA_SESSION_SECRET
+          - AUTHELIA_STORAGE_ENCRYPTION_KEY
+          - AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET
+          - AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN
+          - AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER
+          - AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD
+          - AUTHELIA_NOTIFIER_SMTP_ADDRESS
+          - AUTHELIA_NOTIFIER_SMTP_USERNAME
+          - AUTHELIA_NOTIFIER_SMTP_PASSWORD
+          - AUTHELIA_NOTIFIER_SMTP_SENDER
+          - AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS
+        quadlet_env_exact_values:
+          CADDY_DOMAIN: "{{ caddy_domain }}"
+        quadlet_systemd_units:
+          - authelia.service
+        quadlet_ensure_dirs:
+          - path: "/home/{{ ansible_user }}/.local/bin"
+            mode: "0700"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../authelia/configuration.yml"
+            dest: "/home/{{ ansible_user }}/.config/authelia/configuration.yml"
+            mode: "0644"
+            template_domain: true
+            notify_restart: true
+          - src: "{{ playbook_dir }}/../../authelia/scripts/backup.sh"
+            dest: "/home/{{ ansible_user }}/.local/bin/authelia-backup.sh"
+            mode: "0755"
+          - src: "{{ playbook_dir }}/../../authelia/.mealie-client-secret.hash"
+            dest: "/home/{{ ansible_user }}/.config/authelia/mealie-client-secret.hash"
+            mode: "0600"
+            notify_restart: true
+            no_log: true
+          - src: "{{ playbook_dir }}/../../authelia/.immich-client-secret.hash"
+            dest: "/home/{{ ansible_user }}/.config/authelia/immich-client-secret.hash"
+            mode: "0600"
+            notify_restart: true
+            no_log: true
+          - src: "{{ playbook_dir }}/../../authelia/.databasement-client-secret.hash"
+            dest: "/home/{{ ansible_user }}/.config/authelia/databasement-client-secret.hash"
+            mode: "0600"
+            notify_restart: true
+            no_log: true
+        quadlet_preflight_commands:
+          - "systemctl --user is-active --quiet lldap.service"
+        quadlet_validation_commands:
+          - argv:
+              - podman
+              - run
+              - --rm
+              - --userns=keep-id
+              - --user
+              - "1000:1000"
+              - --env-file
+              - "/home/{{ ansible_user }}/.config/authelia/.authelia.env"
+              - --env
+              - X_AUTHELIA_CONFIG_FILTERS=template
+              - --volume
+              - "/home/{{ ansible_user }}/.config/authelia:/config:ro,Z"
+              - ghcr.io/authelia/authelia:4.39.28
+              - authelia
+              - config
+              - validate
+              - --config
+              - /config/configuration.yml
+  post_tasks:
+    - name: Wait for Authelia health endpoint
+      ansible.builtin.uri:
+        url: http://10.89.2.1:19091/api/health
+        method: GET
+        status_code: 200
+        timeout: 2
+      register: _authelia_health
+      retries: 30
+      delay: 1
+      until: _authelia_health.status == 200
+
+    - name: Install current Caddyfile before reload
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../caddy/conf/Caddyfile"
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+
+    - name: Reload Caddy after Authelia is healthy
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - caddy
+          - caddy
+          - reload
+          - --config
+          - /etc/caddy/Caddyfile
+          - --adapter
+          - caddyfile
+      become: true
+      changed_when: true
+
+- name: Validate currently installed Authelia configuration
+  hosts: envy
+  gather_facts: true
+  tags: [authelia-validate]
+  tasks:
+    - name: Validate installed Authelia configuration
+      ansible.builtin.command:
+        argv:
+          - podman
+          - run
+          - --rm
+          - --userns=keep-id
+          - --user
+          - "1000:1000"
+          - --env-file
+          - "/home/{{ ansible_user }}/.config/authelia/.authelia.env"
+          - --env
+          - X_AUTHELIA_CONFIG_FILTERS=template
+          - --volume
+          - "/home/{{ ansible_user }}/.config/authelia:/config:ro,Z"
+          - ghcr.io/authelia/authelia:4.39.28
+          - authelia
+          - config
+          - validate
+          - --config
+          - /config/configuration.yml
+      changed_when: false
+
+- name: Sync Caddy environment
+  hosts: envy
+  gather_facts: true
+  tags: [caddy-env]
+  become: true
+  tasks:
+    - name: Ensure Caddy configuration directory exists
+      ansible.builtin.file:
+        path: /etc/caddy
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Caddy environment
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../caddy/.caddy.env"
+        dest: /etc/caddy/.caddy.env
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+- name: Sync CrowdSec environment
+  hosts: envy
+  gather_facts: true
+  tags: [crowdsec-env]
+  become: true
+  tasks:
+    - name: Ensure CrowdSec configuration directory exists
+      ansible.builtin.file:
+        path: /etc/crowdsec
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install CrowdSec environment
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../caddy/.crowdsec.env"
+        dest: /etc/crowdsec/.crowdsec.env
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+- name: Deploy Caddy and CrowdSec (rootful Quadlets)
+  hosts: envy
+  gather_facts: true
+  tags: [caddy]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: caddy
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../caddy"
+        quadlet_units:
+          - caddy.container
+          - crowdsec.container
+          - caddy-data.volume
+          - caddy-config.volume
+          - caddy-logs.volume
+          - proxy-net.network
+          - crowdsec-db.volume
+          - crowdsec.network
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../goaccess/goaccess-report.volume"
+            dest: goaccess-report.volume
+        quadlet_systemd_units:
+          - crowdsec.service
+          - caddy.service
+        quadlet_ensure_dirs:
+          - path: /etc/caddy
+            mode: "0755"
+          - path: /etc/crowdsec
+            mode: "0755"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../caddy/.caddy.env"
+            dest: /etc/caddy/.caddy.env
+            mode: "0600"
+            notify_restart: true
+            no_log: true
+          - src: "{{ playbook_dir }}/../../caddy/.crowdsec.env"
+            dest: /etc/crowdsec/.crowdsec.env
+            mode: "0600"
+            notify_restart: true
+            no_log: true
+          - src: "{{ playbook_dir }}/../../caddy/conf/Caddyfile"
+            dest: /etc/caddy/Caddyfile
+            mode: "0644"
+            notify_restart: true
+          - src: "{{ playbook_dir }}/../../caddy/crowdsec/acquis.yaml"
+            dest: /etc/crowdsec/acquis.yaml
+            mode: "0644"
+            notify_restart: true
+
+- name: Reload Caddy configuration
+  hosts: envy
+  gather_facts: false
+  tags: [caddy-reload]
+  become: true
+  tasks:
+    - name: Install current Caddyfile
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../caddy/conf/Caddyfile"
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Reload Caddy with current Caddyfile
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - caddy
+          - caddy
+          - reload
+          - --config
+          - /etc/caddy/Caddyfile
+          - --adapter
+          - caddyfile
+      changed_when: true
+
+- name: Deploy GoAccess (rootful Quadlet)
+  hosts: envy
+  gather_facts: true
+  tags: [goaccess]
+  roles:
+    - role: quadlet_service
+      vars:
+        quadlet_name: goaccess
+        quadlet_scope: system
+        quadlet_src_dir: "{{ playbook_dir }}/../../goaccess"
+        quadlet_units:
+          - goaccess.container
+          - goaccess-report.volume
+        quadlet_shared_units:
+          - src: "{{ playbook_dir }}/../../caddy/caddy-logs.volume"
+            dest: caddy-logs.volume
+          - src: "{{ playbook_dir }}/../../caddy/proxy-net.network"
+            dest: proxy-net.network
+        quadlet_ensure_dirs:
+          - path: /etc/goaccess
+            mode: "0755"
+        quadlet_extra_files:
+          - src: "{{ playbook_dir }}/../../goaccess/goaccess.conf"
+            dest: /etc/goaccess/goaccess.conf
+            mode: "0644"
+            template_domain: true
+            notify_restart: true

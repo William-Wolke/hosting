@@ -30,7 +30,7 @@ ANSIBLE_PLAYBOOK := ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansib
 	podman-volume-backup-install immich immich-env immich-pull immich-status immich-gpu-info \
 	mealie mealie-env mealie-status \
 	wg-easy wg-easy-env wg-easy-status \
-	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down \
+	duckdns duckdns-env duckdns-status duckdns-down lldap lldap-env lldap-status lldap-down crowdsec-env \
 	authelia prowlarr-authelia authelia-env authelia-secret-check authelia-validate authelia-status authelia-down authelia-backup \
 	databasement databasement-env \
 	ansible-check
@@ -43,11 +43,12 @@ help:
 	@echo "Service Deployment:"
 	@echo "  ansible-check    Dry-run Ansible site playbook (--check --diff)"
 	@echo "  mealie           Recipe manager"
-	@echo "  caddy            Deploy Quadlet units for caddy + crowdsec"
-	@echo "  goaccess         Deploy private Caddy traffic dashboard"
+	@echo "  caddy            Deploy Caddy and CrowdSec Quadlets with Ansible"
+	@echo "  goaccess         Deploy the private Caddy traffic dashboard with Ansible"
 	@echo "  caddy-build      Build caddy image on remote host, then deploy"
-	@echo "  caddy-reload     Reload caddy config without full restart"
-	@echo "  caddy-env        Upload remotes .env file for caddy"
+	@echo "  caddy-reload     Sync and reload the Caddyfile with Ansible"
+	@echo "  caddy-env        Sync Caddy's private environment with Ansible"
+	@echo "  crowdsec-env     Sync CrowdSec's private environment with Ansible"
 	@echo "  redbot           Deploy Redbot as a rootless user Quadlet with Ansible"
 	@echo "  redbot-env       Sync the Redbot token with Ansible"
 	@echo "  redbot-swarm-remove  Cut over from Swarm, migrate data, and remove the old stack"
@@ -73,9 +74,10 @@ help:
 	@echo "  uptime-kuma      Deploy Uptime Kuma Quadlet units"
 	@echo "  uptime-kuma-env  Upload uptime-kuma/.uptime-kuma.env"
 	@echo "  uptime-kuma-status Show Uptime Kuma service status"
-	@echo "  authelia         Deploy the rootless Authelia Quadlet and reload Caddy"
+	@echo "  authelia         Deploy Authelia with Ansible and reload Caddy after health passes"
 	@echo "  prowlarr-authelia Apply the Prowlarr Authelia policy and Caddy route"
-	@echo "  authelia-env     Install Authelia secrets and LLDAP bind credentials"
+	@echo "  authelia-env     Sync Authelia environment and OIDC hashes with Ansible"
+	@echo "  authelia-secret-check Validate Authelia OIDC hashes with Ansible"
 	@echo "  authelia-validate Validate the remote Authelia configuration"
 	@echo "  authelia-status  Show Authelia unit and host-port health"
 	@echo "  authelia-down    Stop the rootless Authelia service"
@@ -192,31 +194,7 @@ migrate-volumes:
 
 # Reverse proxy - requires caddy-custom:latest image to be built first
 caddy:
-	scp ./caddy/caddy.container ./caddy/crowdsec.container \
-		./caddy/caddy-data.volume ./caddy/caddy-config.volume ./caddy/caddy-logs.volume \
-		./goaccess/goaccess-report.volume \
-		./caddy/proxy-net.network ./caddy/crowdsec-db.volume ./caddy/crowdsec.network \
-		./caddy/conf/Caddyfile ./caddy/crowdsec/acquis.yaml \
-		william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo mkdir -p /etc/caddy /etc/crowdsec /etc/containers/systemd && \
-		sudo install -Dm644 /tmp/caddy.container /etc/containers/systemd/caddy.container && \
-		sudo install -Dm644 /tmp/crowdsec.container /etc/containers/systemd/crowdsec.container && \
-		sudo install -Dm644 /tmp/caddy-data.volume /etc/containers/systemd/caddy-data.volume && \
-		sudo install -Dm644 /tmp/caddy-config.volume /etc/containers/systemd/caddy-config.volume && \
-		sudo install -Dm644 /tmp/caddy-logs.volume /etc/containers/systemd/caddy-logs.volume && \
-		sudo install -Dm644 /tmp/goaccess-report.volume /etc/containers/systemd/goaccess-report.volume && \
-		sudo install -Dm644 /tmp/crowdsec-db.volume /etc/containers/systemd/crowdsec-db.volume && \
-	sudo install -Dm644 /tmp/crowdsec.network /etc/containers/systemd/crowdsec.network && \
-	sudo install -Dm644 /tmp/proxy-net.network /etc/containers/systemd/proxy-net.network && \
-		sudo install -Dm644 /tmp/Caddyfile /etc/caddy/Caddyfile && \
-		sudo install -Dm644 /tmp/acquis.yaml /etc/crowdsec/acquis.yaml && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart crowdsec.service && \
-		sudo systemctl restart caddy.service && \
-		sudo systemctl status crowdsec.service --no-pager && \
-		sudo systemctl status caddy.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags caddy
 
 # GoAccess traffic dashboard
 .PHONY: goaccess goaccess-install goaccess-status
@@ -225,21 +203,7 @@ goaccess: goaccess-install
 	@$(MAKE) caddy
 
 goaccess-install:
-	scp ./goaccess/goaccess.container ./goaccess/goaccess-report.volume \
-		./caddy/caddy-logs.volume ./caddy/proxy-net.network \
-		william@192.168.0.129:/tmp/
-	ssh -t william@192.168.0.129 '\
-		sudo test -s /etc/caddy/.caddy.env || { echo "Missing /etc/caddy/.caddy.env - configure Caddy first"; exit 1; } && \
-		sudo mkdir -p /etc/goaccess /etc/containers/systemd && \
-		domain=$$(sudo awk -F= '\''$$1 == "CADDY_DOMAIN" { value=substr($$0, index($$0, "=") + 1); if (value !~ /^[A-Za-z0-9.-]+$$/) exit 2; print value; found=1; exit } END { if (!found) exit 1 }'\'' /etc/caddy/.caddy.env) && \
-		printf "log-format CADDY\nreal-time-html true\noutput /var/www/goaccess/index.html\naddr 0.0.0.0\nport 7890\nws-url wss://goaccess.%s:443\norigin https://goaccess.%s\n" "$$domain" "$$domain" | sudo install -Dm644 /dev/stdin /etc/goaccess/goaccess.conf && \
-		for f in goaccess.container goaccess-report.volume caddy-logs.volume proxy-net.network; do \
-			sudo install -Dm644 /tmp/$$f /etc/containers/systemd/$$f && rm -f /tmp/$$f; \
-		done && \
-		sudo systemctl daemon-reload && \
-		sudo systemctl restart goaccess.service && \
-		sudo systemctl status goaccess.service --no-pager \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags goaccess
 
 goaccess-status:
 	ssh -t william@192.168.0.129 '\
@@ -260,39 +224,14 @@ caddy-build:
 	@$(MAKE) caddy
 
 caddy-env:
-	@test -s ./caddy/.caddy.env || { echo "Missing or empty caddy/.caddy.env"; exit 1; }
-	@chmod 600 ./caddy/.caddy.env
-	@set -eu; \
-	host=william@192.168.0.129; \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.caddy-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./caddy/.caddy.env "$$host:$$stage/.caddy.env"; \
-	ssh -t "$$host" "sudo install -d -m 0755 /etc/caddy && \
-		sudo install -o root -g root -m 0600 \
-		'$$stage/.caddy.env' /etc/caddy/.caddy.env"
-	@echo "Environment uploaded. Run make caddy to recreate the container with the new values."
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags caddy-env
 
 crowdsec-env:
-	@test -s ./caddy/.crowdsec.env || { echo "Missing or empty caddy/.crowdsec.env"; exit 1; }
-	@chmod 600 ./caddy/.crowdsec.env
-	@set -eu; \
-	host=william@192.168.0.129; \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.crowdsec-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./caddy/.crowdsec.env "$$host:$$stage/.crowdsec.env"; \
-	ssh -t "$$host" "sudo install -d -m 0755 /etc/crowdsec && \
-		sudo install -o root -g root -m 0600 \
-		'$$stage/.crowdsec.env' /etc/crowdsec/.crowdsec.env"
-	@echo "Uploaded /etc/crowdsec/.crowdsec.env"
-	@echo "Run 'make caddy' to recreate the container with the new values."
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags crowdsec-env
 
 # Reload Caddy configuration using the container's existing environment
 caddy-reload:
-	scp ./caddy/conf/Caddyfile william@192.168.0.129:/tmp/Caddyfile
-	ssh -t william@192.168.0.129 '\
-		sudo install -Dm644 /tmp/Caddyfile /etc/caddy/Caddyfile && \
-		sudo podman exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
-	'
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags caddy-reload
 
 # Stop the retired Authentik stack without removing its persistent volumes.
 authentik-down:
@@ -330,113 +269,21 @@ lldap-status:
 lldap-down:
 	ssh $(AUTHELIA_HOST) 'systemctl --user stop lldap.service'
 
-# Install and start rootless Authelia, then apply its Caddy routes and policies.
-AUTHELIA_UNITS := authelia.container authelia-data.volume
-authelia: authelia-secret-check
-	scp $(addprefix ./authelia/,$(AUTHELIA_UNITS)) \
-		./authelia/configuration.yml ./authelia/scripts/backup.sh \
-		./lldap/authelia-lldap.network $(AUTHELIA_HOST):/tmp/
-	ssh $(AUTHELIA_HOST) '\
-		test -s "$$HOME/.config/authelia/.authelia.env" || { echo "Missing ~/.config/authelia/.authelia.env - run make authelia-env first"; exit 1; }; \
-		test -s "$$HOME/.config/authelia/mealie-client-secret.hash" || { echo "Missing ~/.config/authelia/mealie-client-secret.hash - run make authelia-env first"; exit 1; }; \
-		test -s "$$HOME/.config/authelia/immich-client-secret.hash" || { echo "Missing ~/.config/authelia/immich-client-secret.hash - run make authelia-env first"; exit 1; }; \
-		test -s "$$HOME/.config/authelia/databasement-client-secret.hash" || { echo "Missing ~/.config/authelia/databasement-client-secret.hash - run make authelia-env first"; exit 1; }; \
-		systemctl --user is-active --quiet lldap.service || { echo "LLDAP is not active - run make lldap first"; exit 1; }; \
-		install -d -m 0700 "$$HOME/.config/authelia" "$$HOME/.config/containers/systemd" "$$HOME/.local/bin" && \
-		if [ ! -s "$$HOME/.config/authelia/oidc-private.pem" ]; then \
-			rm -f "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
-			openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
-			chmod 0600 "$$HOME/.config/authelia/oidc-private.pem.tmp" && \
-			mv "$$HOME/.config/authelia/oidc-private.pem.tmp" "$$HOME/.config/authelia/oidc-private.pem"; \
-		fi && chmod 0600 "$$HOME/.config/authelia/oidc-private.pem" && \
-		domain=$$(sed -n 's/^CADDY_DOMAIN=//p' "$$HOME/.config/authelia/.authelia.env") && \
-		case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in ~/.config/authelia/.authelia.env"; exit 1 ;; esac && \
-		case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot"; exit 1 ;; esac && \
-		install -m 0644 /tmp/authelia.container /tmp/authelia-data.volume /tmp/authelia-lldap.network "$$HOME/.config/containers/systemd/" && \
-		sed "s/__CADDY_DOMAIN__/$$domain/g" /tmp/configuration.yml > /tmp/authelia-configuration.yml && \
-		install -m 0644 /tmp/authelia-configuration.yml "$$HOME/.config/authelia/configuration.yml" && \
-		install -m 0755 /tmp/backup.sh "$$HOME/.local/bin/authelia-backup.sh" && \
-		rm -f /tmp/authelia.container /tmp/authelia-data.volume /tmp/authelia-lldap.network /tmp/configuration.yml /tmp/authelia-configuration.yml /tmp/backup.sh && \
-		podman pull ghcr.io/authelia/authelia:4.39.28 && \
-		podman run --rm --userns=keep-id --user 1000:1000 \
-			--env-file "$$HOME/.config/authelia/.authelia.env" \
-			--env X_AUTHELIA_CONFIG_FILTERS=template \
-			--volume "$$HOME/.config/authelia:/config:ro,Z" \
-			ghcr.io/authelia/authelia:4.39.28 \
-			authelia config validate --config /config/configuration.yml && \
-		systemctl --user daemon-reload && \
-		if systemctl --user is-active --quiet authelia.service; then \
-			systemctl --user restart authelia.service; \
-		else \
-			systemctl --user start authelia.service; \
-		fi && { \
-		ready=0; attempt=0; \
-		while [ "$$attempt" -lt 30 ]; do \
-			if curl --fail --silent --max-time 2 http://10.89.2.1:19091/api/health >/dev/null; then ready=1; break; fi; \
-			attempt=$$((attempt + 1)); sleep 1; \
-		done; \
-		if [ "$$ready" -ne 1 ]; then \
-			echo "Authelia health check failed after 30 seconds." >&2; \
-			systemctl --user status authelia.service --no-pager; \
-			exit 1; \
-		fi; \
-		}'
-	$(MAKE) caddy-reload
+# Deploy Authelia and its config through Ansible.
+authelia:
+	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags authelia
 
 # Apply Authelia and Caddy configuration for Prowlarr forward authentication.
 prowlarr-authelia: authelia
 
-authelia-env: authelia-secret-check
-	@test -s ./authelia/.authelia.env || { echo "Missing ./authelia/.authelia.env (copy .authelia.env.example and set the domain and secrets)"; exit 1; }
-	@grep -q '^CADDY_DOMAIN=.' ./authelia/.authelia.env || { echo "Set CADDY_DOMAIN in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_SESSION_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_SESSION_SECRET in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_STORAGE_ENCRYPTION_KEY=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_STORAGE_ENCRYPTION_KEY in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET in ./authelia/.authelia.env"; exit 1; }
-	@! grep -q '^AUTHELIA_OIDC_MEALIE_CLIENT_SECRET_HASH=' ./authelia/.authelia.env || { echo "Remove AUTHELIA_OIDC_MEALIE_CLIENT_SECRET_HASH from ./authelia/.authelia.env; the hash belongs in ./authelia/.mealie-client-secret.hash"; exit 1; }
-	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_BASE_DN in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_USER in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_NOTIFIER_SMTP_ADDRESS=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_ADDRESS in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_NOTIFIER_SMTP_USERNAME=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_USERNAME in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_NOTIFIER_SMTP_PASSWORD=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_PASSWORD in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_NOTIFIER_SMTP_SENDER=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_SENDER in ./authelia/.authelia.env"; exit 1; }
-	@grep -q '^AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS=.' ./authelia/.authelia.env || { echo "Set AUTHELIA_NOTIFIER_SMTP_STARTUP_CHECK_ADDRESS in ./authelia/.authelia.env"; exit 1; }
-	@! grep -q '^AUTHELIA_JWT_SECRET=' ./authelia/.authelia.env || { echo "Rename AUTHELIA_JWT_SECRET to AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET"; exit 1; }
-	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
-	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
-	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
-	@test -s ./authelia/.databasement-client-secret.hash || { echo "Save the generated Databasement OIDC client hash to ./authelia/.databasement-client-secret.hash"; exit 1; }
-	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.databasement-client-secret.hash || { echo "Invalid Databasement OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
-	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash ./authelia/.databasement-client-secret.hash
-	@set -eu; \
-	host=$(AUTHELIA_HOST); \
-	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.authelia-env.XXXXXXXX"'); \
-	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash ./authelia/.databasement-client-secret.hash "$$host:$$stage/"; \
-	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/authelia\" && \
-		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\" && \
-		install -m 0600 \"$$stage/.mealie-client-secret.hash\" \"\$$HOME/.config/authelia/mealie-client-secret.hash\" && \
-		install -m 0600 \"$$stage/.immich-client-secret.hash\" \"\$$HOME/.config/authelia/immich-client-secret.hash\" && \
-		install -m 0600 \"$$stage/.databasement-client-secret.hash\" \"\$$HOME/.config/authelia/databasement-client-secret.hash\""
-	@echo "Installed Authelia, Mealie, Immich, and Databasement OIDC secrets under ~/.config/authelia with mode 0600."
+authelia-env:
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags authelia-env
 
 authelia-secret-check:
-	@test -s ./authelia/.mealie-client-secret.hash || { echo "Save the generated Mealie OIDC client hash to ./authelia/.mealie-client-secret.hash"; exit 1; }
-	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.mealie-client-secret.hash || { echo "Invalid Mealie OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
-	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
-	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
-	@test -s ./authelia/.databasement-client-secret.hash || { echo "Save the generated Databasement OIDC client hash to ./authelia/.databasement-client-secret.hash"; exit 1; }
-	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.databasement-client-secret.hash || { echo "Invalid Databasement OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags authelia-secret-check
 
 authelia-validate:
-	ssh $(AUTHELIA_HOST) '\
-		podman run --rm --userns=keep-id --user 1000:1000 \
-			--env-file "$$HOME/.config/authelia/.authelia.env" \
-			--env X_AUTHELIA_CONFIG_FILTERS=template \
-			--volume "$$HOME/.config/authelia:/config:ro,Z" \
-			ghcr.io/authelia/authelia:4.39.28 \
-			authelia config validate --config /config/configuration.yml'
+	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags authelia-validate
 
 authelia-status:
 	ssh $(AUTHELIA_HOST) '\

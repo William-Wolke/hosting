@@ -130,7 +130,9 @@ Back up the existing application data before deployment. `make gluetun-qb` deplo
 
 ## Traffic dashboard
 
-GoAccess runs as a Podman Quadlet with its process set to UID/GID `1000:1000` (`william`), all Linux capabilities dropped, and privilege escalation disabled. Podman assigns the shared Caddy log volume to this UID/GID while mounting it read-only in GoAccess. Caddy serves the generated real-time dashboard at `https://goaccess.<CADDY_DOMAIN>` and proxies its WebSocket updates on HTTPS port 443 to GoAccess's internal port 7890. The route follows the same LAN- and WireGuard-only restriction as other private services; it is not exposed on a host port. `make goaccess` deploys the service and then applies the Caddy route. The dashboard only counts requests that reach Caddy, so firewall-dropped traffic and connections to services that bypass Caddy are not included.
+GoAccess runs as a Podman Quadlet with its process set to UID/GID `1000:1000` (`william`), all Linux capabilities dropped, and privilege escalation disabled. Podman assigns the shared Caddy log volume to this UID/GID while mounting it read-only in GoAccess. Caddy serves the generated real-time dashboard at `https://goaccess.<CADDY_DOMAIN>` and proxies its WebSocket updates on HTTPS port 443 to GoAccess's internal port 7890. The route follows the same LAN- and WireGuard-only restriction as other private services; it is not exposed on a host port. `make goaccess` deploys GoAccess through Ansible, then deploys Caddy and CrowdSec. The dashboard only counts requests that reach Caddy, so firewall-dropped traffic and connections to services that bypass Caddy are not included.
+
+`make caddy` deploys the rootful Caddy and CrowdSec Quadlets and their configuration through Ansible. Keep their ignored local environment files private; `make caddy-env` and `make crowdsec-env` sync them to `/etc` with mode `0600`. `make caddy-build` still builds the custom Caddy image before deploying it.
 
 See `make help` for all commands.
 

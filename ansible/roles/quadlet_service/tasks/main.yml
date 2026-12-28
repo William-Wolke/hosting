@@ -278,6 +278,15 @@
     - not (item.notify_reload | default(false) | bool)
     - not (item.notify_restart | default(false) | bool)
 
+- name: Validate deployed files before restarting services
+  ansible.builtin.command:
+    argv: "{{ item.argv }}"
+  loop: "{{ quadlet_validation_commands }}"
+  become: "{{ _quadlet_become }}"
+  environment: "{{ _quadlet_env }}"
+  changed_when: false
+  when: quadlet_validation_commands | length > 0
+
 - name: Flush handlers to reload systemd and restart changed units
   ansible.builtin.meta: flush_handlers
 
