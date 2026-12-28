@@ -152,6 +152,11 @@ uptime.{$CADDY_DOMAIN} {
 	import authelia_proxy uptime-kuma:3001
 }
 
+databasement.{$CADDY_DOMAIN} {
+	import tls_dns
+	import authelia_proxy 10.89.2.1:2226
+}
+
 auth.{$CADDY_DOMAIN} {
 	import tls_dns
 	import authelia_private_proxy 10.89.2.1:19091

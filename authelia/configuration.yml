@@ -28,6 +28,10 @@ access_control:
       policy: one_factor
     - domain: 'uptime.__CADDY_DOMAIN__'
       policy: two_factor
+    - domain: 'databasement.__CADDY_DOMAIN__'
+      policy: two_factor
+      subject:
+        - 'group:databasement-users'
     - domain: 'qb.__CADDY_DOMAIN__'
       policy: two_factor
       subject:
@@ -40,6 +44,11 @@ access_control:
 identity_providers:
   oidc:
     authorization_policies:
+      databasement:
+        default_policy: 'deny'
+        rules:
+          - policy: 'two_factor'
+            subject: 'group:databasement-users'
       homeassistant:
         default_policy: 'deny'
         rules:
@@ -56,6 +65,25 @@ identity_providers:
         key: |
           {{- fileContent "/config/oidc-private.pem" | nindent 10 }}
     clients:
+      - client_id: 'databasement'
+        client_name: 'Databasement'
+        client_secret: '{{ fileContent "/config/databasement-client-secret.hash" | trim }}'
+        public: false
+        authorization_policy: 'databasement'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        redirect_uris:
+          - 'https://databasement.__CADDY_DOMAIN__/oauth/oidc/callback'
+        scopes:
+          - 'openid'
+          - 'profile'
+          - 'email'
+          - 'groups'
+        response_types:
+          - 'code'
+        grant_types:
+          - 'authorization_code'
+        token_endpoint_auth_method: 'client_secret_basic'
       - client_id: 'homeassistant'
         client_name: 'Home Assistant'
         public: true

@@ -239,6 +239,61 @@ manually in LLDAP and add each authorized user; the group is not provisioned
 by deployment automation. The route keeps the existing Prowlarr backend at
 `192.168.0.129:9696`.
 
+### Databasement access
+
+`databasement.$CADDY_DOMAIN` is protected by Authelia `forward_auth` using the
+`two_factor` policy and restricted to LAN and WireGuard clients. Create the
+`databasement-users` LLDAP group and add each authorized user; membership is
+required to pass the Authelia gate. The group is managed manually in LLDAP.
+Databasement's own login and roles remain enabled behind Authelia.
+
+Databasement also supports signing in through Authelia OIDC. The OIDC client
+uses the `databasement-users` group policy and the callback URL
+`https://databasement.$CADDY_DOMAIN/oauth/oidc/callback`. Existing Databasement
+local login remains available as a fallback. OIDC account linking uses the
+email address, so the existing Databasement account should have the same email
+as the LLDAP account. Newly created OIDC accounts receive the normal member
+role; membership in `databasement-users` grants access through Authelia, not
+Databasement administrator privileges.
+
+Create a separate OIDC client secret and hash with the pinned Authelia image:
+
+```bash
+podman run --rm ghcr.io/authelia/authelia:4.39.28 \\
+  authelia crypto hash generate pbkdf2 --variant sha512 --random \\
+  --random.length 72 --random.charset rfc3986
+```
+
+The command prints a plaintext secret and a `Digest` hash. Keep the plaintext
+private. Copy the Databasement environment template, set the plaintext OIDC
+secret, and replace `<your-domain>` with the domain in
+`authelia/.authelia.env`:
+
+```bash
+cp databasement/.env.example databasement/.env.databasement
+# Edit databasement/.env.databasement and fill in the secret and domain.
+```
+
+Run `make databasement-env` to sync the local file to
+`~/.config/databasement/.databasement.env` on `william@192.168.0.129`. The
+target keeps the existing remote `APP_KEY` (or creates it on first setup),
+sets the database, URL, and trusted proxy defaults, and installs the file with
+permissions `0600`. Save only the complete `Digest` value (one line, without a
+label) locally as `authelia/.databasement-client-secret.hash`. This file is
+ignored by Git. Do not send either value in chat or commit it. Then run:
+
+```bash
+make authelia-env
+make databasement
+```
+
+The first command validates and installs the hash for Authelia. The second
+restarts Databasement, applies the Authelia client and policy, and reloads
+Caddy. Sign in through Authelia and select the Authelia option in Databasement.
+If the existing account is not linked, check that its email exactly matches
+the LLDAP email; use Databasement's local login to retain access while fixing
+the account email.
+
 ### Mealie OIDC authentication
 
 Mealie uses Authelia as an OIDC provider, while its Caddy route remains private

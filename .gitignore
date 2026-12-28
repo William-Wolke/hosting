@@ -1,7 +1,9 @@
 /secrets/*
 *.env
+databasement/.env.databasement
 authelia/.mealie-client-secret.hash
 authelia/.immich-client-secret.hash
+authelia/.databasement-client-secret.hash
 vaultwarden/vw-data
 redbot/redbot/*
 !redbot/redbot/config.json

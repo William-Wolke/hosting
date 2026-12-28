@@ -94,8 +94,8 @@ help:
 	@echo "  wg-easy-status   Show wg-easy service status"
 	@echo "  music-assistant        Deploy Music Assistant Quadlet units"
 	@echo "  music-assistant-status Show Music Assistant service status"
-	@echo "  databasement    Deploy rootless Databasement on 127.0.0.1:2226"
-	@echo "  databasement-env Generate Databasement's persistent application key"
+	@echo "  databasement    Deploy Databasement behind Caddy and Authelia"
+	@echo "  databasement-env Sync databasement/.env.databasement to the remote host"
 	@echo ""
 	@echo "Note: gluetun-qb uses rootless Podman Quadlets to share Gluetun's network namespace."
 
@@ -342,6 +342,7 @@ authelia: authelia-secret-check
 		test -s "$$HOME/.config/authelia/.authelia.env" || { echo "Missing ~/.config/authelia/.authelia.env - run make authelia-env first"; exit 1; }; \
 		test -s "$$HOME/.config/authelia/mealie-client-secret.hash" || { echo "Missing ~/.config/authelia/mealie-client-secret.hash - run make authelia-env first"; exit 1; }; \
 		test -s "$$HOME/.config/authelia/immich-client-secret.hash" || { echo "Missing ~/.config/authelia/immich-client-secret.hash - run make authelia-env first"; exit 1; }; \
+		test -s "$$HOME/.config/authelia/databasement-client-secret.hash" || { echo "Missing ~/.config/authelia/databasement-client-secret.hash - run make authelia-env first"; exit 1; }; \
 		systemctl --user is-active --quiet lldap.service || { echo "LLDAP is not active - run make lldap first"; exit 1; }; \
 		install -d -m 0700 "$$HOME/.config/authelia" "$$HOME/.config/containers/systemd" "$$HOME/.local/bin" && \
 		if [ ! -s "$$HOME/.config/authelia/oidc-private.pem" ]; then \
@@ -407,23 +408,28 @@ authelia-env: authelia-secret-check
 	@! grep -q 'REPLACE_ME' ./authelia/.authelia.env || { echo "Replace all REPLACE_ME values in ./authelia/.authelia.env"; exit 1; }
 	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
 	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
-	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash
+	@test -s ./authelia/.databasement-client-secret.hash || { echo "Save the generated Databasement OIDC client hash to ./authelia/.databasement-client-secret.hash"; exit 1; }
+	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.databasement-client-secret.hash || { echo "Invalid Databasement OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
+	@chmod 600 ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash ./authelia/.databasement-client-secret.hash
 	@set -eu; \
 	host=$(AUTHELIA_HOST); \
 	stage=$$(ssh "$$host" 'mktemp -d "$$HOME/.authelia-env.XXXXXXXX"'); \
 	trap 'ssh "$$host" "rm -rf \"$$stage\"" || true' EXIT; \
-	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash "$$host:$$stage/"; \
+	scp ./authelia/.authelia.env ./authelia/.mealie-client-secret.hash ./authelia/.immich-client-secret.hash ./authelia/.databasement-client-secret.hash "$$host:$$stage/"; \
 	ssh "$$host" "install -d -m 0700 \"\$$HOME/.config/authelia\" && \
 		install -m 0600 \"$$stage/.authelia.env\" \"\$$HOME/.config/authelia/.authelia.env\" && \
 		install -m 0600 \"$$stage/.mealie-client-secret.hash\" \"\$$HOME/.config/authelia/mealie-client-secret.hash\" && \
-		install -m 0600 \"$$stage/.immich-client-secret.hash\" \"\$$HOME/.config/authelia/immich-client-secret.hash\""
-	@echo "Installed Authelia, Mealie, and Immich OIDC secrets under ~/.config/authelia with mode 0600."
+		install -m 0600 \"$$stage/.immich-client-secret.hash\" \"\$$HOME/.config/authelia/immich-client-secret.hash\" && \
+		install -m 0600 \"$$stage/.databasement-client-secret.hash\" \"\$$HOME/.config/authelia/databasement-client-secret.hash\""
+	@echo "Installed Authelia, Mealie, Immich, and Databasement OIDC secrets under ~/.config/authelia with mode 0600."
 
 authelia-secret-check:
 	@test -s ./authelia/.mealie-client-secret.hash || { echo "Save the generated Mealie OIDC client hash to ./authelia/.mealie-client-secret.hash"; exit 1; }
 	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.mealie-client-secret.hash || { echo "Invalid Mealie OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
 	@test -s ./authelia/.immich-client-secret.hash || { echo "Save the generated Immich OIDC client hash to ./authelia/.immich-client-secret.hash"; exit 1; }
 	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.immich-client-secret.hash || { echo "Invalid Immich OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
+	@test -s ./authelia/.databasement-client-secret.hash || { echo "Save the generated Databasement OIDC client hash to ./authelia/.databasement-client-secret.hash"; exit 1; }
+	@LC_ALL=C awk 'NR > 1 { invalid = 1 } NR == 1 { if ($$0 !~ /^\$$pbkdf2-sha512\$$[0-9]+\$$[A-Za-z0-9.\/]+\$$[A-Za-z0-9.\/]+$$/) invalid = 1; n = split($$0, parts, "\\$$"); if (n != 5 || length(parts[4]) != 22 || length(parts[5]) != 86) invalid = 1 } END { if (NR != 1 || invalid) exit 1 }' ./authelia/.databasement-client-secret.hash || { echo "Invalid Databasement OIDC client hash: expected one unwrapped PBKDF2-SHA512 digest with a 22-character salt and 86-character derived key; regenerate it and copy the complete Digest value."; exit 1; }
 
 authelia-validate:
 	ssh $(AUTHELIA_HOST) '\
@@ -1069,17 +1075,33 @@ vaultls-status:
 # Standalone database backup manager; database sources and backup destinations
 # are intentionally left for the user to configure in the application.
 databasement-env:
-	ssh -t william@192.168.0.129 'set -eu; \
+	@test -s ./databasement/.env.databasement || { echo "Missing or empty databasement/.env.databasement (copy databasement/.env.example and configure it)"; exit 1; }
+	@chmod 0600 ./databasement/.env.databasement
+	@ssh william@192.168.0.129 'install -d -m 0700 "$$HOME/.config/databasement"'
+	@scp ./databasement/.env.databasement william@192.168.0.129:.config/databasement/.env.databasement.incoming
+	@ssh william@192.168.0.129 'set -eu; \
+		authelia_env="$$HOME/.config/authelia/.authelia.env"; \
+		databasement_env="$$HOME/.config/databasement/.databasement.env"; \
+		incoming="$$HOME/.config/databasement/.env.databasement.incoming"; \
+		chmod 0600 "$$incoming"; trap '\''rm -f "$$incoming"'\'' EXIT; \
+		test -s "$$authelia_env" || { echo "Missing $$authelia_env - configure Authelia first" >&2; exit 1; }; \
+		domain=$$(sed -n "s/^CADDY_DOMAIN=//p" "$$authelia_env"); \
+		case "$$domain" in ""|*[!A-Za-z0-9.-]*) echo "Invalid CADDY_DOMAIN in $$authelia_env" >&2; exit 1 ;; esac; \
+		case "$$domain" in *.*) ;; *) echo "CADDY_DOMAIN must contain a dot" >&2; exit 1 ;; esac; \
 		install -d -m 0700 "$$HOME/.config/databasement"; \
-		if test -e "$$HOME/.config/databasement/.databasement.env"; then \
-			grep -q "^APP_KEY=base64:" "$$HOME/.config/databasement/.databasement.env" || { echo "Existing Databasement environment file has no valid APP_KEY" >&2; exit 1; }; \
+		if test -e "$$databasement_env"; then \
+			grep -q "^APP_KEY=base64:" "$$databasement_env" || { echo "Existing Databasement environment file has no valid APP_KEY" >&2; exit 1; }; \
+			app_key=$$(sed -n "s/^APP_KEY=//p" "$$databasement_env" | head -n 1); \
 			echo "Existing Databasement APP_KEY retained"; \
 		else \
 			key=$$(podman run --rm docker.io/davidcrty/databasement:1.12 php artisan key:generate --show) && \
 			case "$$key" in base64:*) ;; *) echo "Databasement returned an invalid APP_KEY" >&2; exit 1 ;; esac && \
-			{ printf "APP_URL=http://localhost:2226\\nAPP_KEY=%s\\nDB_CONNECTION=sqlite\\nDB_DATABASE=/data/database.sqlite\\nENABLE_QUEUE_WORKER=true\\n" "$$key"; } | install -m 0600 /dev/stdin "$$HOME/.config/databasement/.databasement.env" && \
-			echo "Generated and installed ~/.config/databasement/.databasement.env"; \
-		fi'
+			app_key="$$key"; \
+		fi; \
+		tmp=$$(mktemp "$$HOME/.config/databasement/.databasement.env.XXXXXXXX"); \
+		{ printf "APP_KEY=%s\\nDB_CONNECTION=sqlite\\nDB_DATABASE=/data/database.sqlite\\nENABLE_QUEUE_WORKER=true\\nAPP_URL=https://databasement.%s\\nTRUSTED_PROXIES=10.89.2.10/32\\n" "$$app_key" "$$domain"; cat "$$incoming"; } > "$$tmp"; \
+		install -m 0600 "$$tmp" "$$databasement_env"; rm -f "$$tmp"; \
+		echo "Synced databasement/.env.databasement (APP_KEY retained or generated)"'
 
 databasement: databasement-env
 	scp ./databasement/databasement.container ./databasement/databasement-data.volume william@192.168.0.129:/tmp/
@@ -1090,6 +1112,7 @@ databasement: databasement-env
 		install -m 0644 /tmp/databasement-data.volume "$$HOME/.config/containers/systemd/databasement-data.volume" && \
 		rm -f /tmp/databasement.container /tmp/databasement-data.volume && \
 		systemctl --user daemon-reload && \
-		systemctl --user start databasement.service && \
+		systemctl --user restart databasement.service && \
 		systemctl --user status databasement.service --no-pager \
 	'
+	$(MAKE) authelia
