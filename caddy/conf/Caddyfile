@@ -213,11 +213,6 @@ wg-easy.{$CADDY_DOMAIN} {
 	import private_proxy wg-easy:51821
 }
 
-vpn.{$CADDY_DOMAIN} {
-	import tls_dns
-	import private_proxy 192.168.0.129:51820
-}
-
 vaultls.{$CADDY_DOMAIN} {
 	import tls_dns
 	import private_proxy vaultls:80
