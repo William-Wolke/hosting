@@ -20,6 +20,17 @@
 	}
 }
 
+(ip_block) {
+    @ip_filter {
+        not remote_ip 192.168.0.0/24 10.8.0.0/24
+        not maxmind_geolocation {
+            db_path "/usr/local/etc/geoip/GeoLite2-Country.mmdb"
+            allow_countries SE NO DK FI
+        }
+    }
+    respond @ip_filter 403
+}
+
 (private_proxy) {
 	log {
 		output file /var/log/caddy/access.log {

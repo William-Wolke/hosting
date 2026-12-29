@@ -976,6 +976,8 @@
         quadlet_ensure_dirs:
           - path: /etc/caddy
             mode: "0755"
+          - path: /etc/caddy/geoip
+            mode: "0755"
           - path: /etc/crowdsec
             mode: "0755"
         quadlet_extra_files:
@@ -1012,6 +1014,17 @@
         group: root
         mode: "0644"
 
+    - name: Check whether Caddy is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - --quiet
+          - caddy.service
+      register: _caddy_service_active
+      changed_when: false
+      failed_when: false
+
     - name: Reload Caddy with current Caddyfile
       ansible.builtin.command:
         argv:
@@ -1025,6 +1038,13 @@
           - --adapter
           - caddyfile
       changed_when: true
+      when: _caddy_service_active.rc == 0
+
+    - name: Restart Caddy service when it is not active
+      ansible.builtin.systemd_service:
+        name: caddy.service
+        state: restarted
+      when: _caddy_service_active.rc != 0
 
 - name: Deploy GoAccess (rootful Quadlet)
   hosts: envy

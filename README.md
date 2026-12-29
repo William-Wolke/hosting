@@ -134,6 +134,12 @@ GoAccess runs as a Podman Quadlet with its process set to UID/GID `1000:1000` (`
 
 `make caddy` deploys the rootful Caddy and CrowdSec Quadlets and their configuration through Ansible. Keep their ignored local environment files private; `make caddy-env` and `make crowdsec-env` sync them to `/etc` with mode `0600`. `make caddy-build` still builds the custom Caddy image before deploying it.
 
+The custom Caddy image includes the MaxMind geolocation matcher. The `ip_block`
+snippet is ready for the private proxy, but its import is disabled until a
+MaxMind GeoLite2 Country database is installed at
+`/etc/caddy/geoip/GeoLite2-Country.mmdb`. Deployment creates
+`/etc/caddy/geoip` and mounts it read-only into the container.
+
 See `make help` for all commands.
 
 ## LLDAP directory
