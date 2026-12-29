@@ -6,7 +6,6 @@ After=network-online.target
 [Container]
 ContainerName=mealie
 Image=ghcr.io/mealie-recipes/mealie:v3.33.0
-AutoUpdate=registry
 
 PodmanArgs=--add-host=auth.__CADDY_DOMAIN__:10.89.2.1
 Volume=mealie-data.volume:/app/data:U

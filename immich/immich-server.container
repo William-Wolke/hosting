@@ -9,7 +9,6 @@ RequiresMountsFor=/mnt/storage-box-1
 [Container]
 ContainerName=immich-server
 Image=ghcr.io/immich-app/immich-server:v3.4.3
-AutoUpdate=registry
 
 Network=immich.network
 Network=proxy-net.network

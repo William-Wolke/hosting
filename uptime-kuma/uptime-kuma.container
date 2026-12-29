@@ -7,7 +7,6 @@ RequiresMountsFor=/etc/uptime-kuma
 [Container]
 ContainerName=uptime-kuma
 Image=docker.io/louislam/uptime-kuma:2
-AutoUpdate=registry
 
 Network=proxy-net.network
 PodmanArgs=--network-alias=uptime-kuma

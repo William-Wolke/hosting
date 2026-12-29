@@ -6,7 +6,6 @@ After=network-online.target
 [Container]
 ContainerName=wg-easy
 Image=ghcr.io/wg-easy/wg-easy:15
-AutoUpdate=registry
 
 Network=proxy-net.network
 PodmanArgs=--network-alias=wg-easy
