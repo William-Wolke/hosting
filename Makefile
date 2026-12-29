@@ -273,8 +273,11 @@ lldap-down:
 authelia:
 	$(ANSIBLE_PLAYBOOK) $(ANSIBLE_BECOME_FLAGS) ansible/playbooks/site.yml --tags authelia
 
-# Apply Authelia and Caddy configuration for Prowlarr forward authentication.
-prowlarr-authelia: authelia
+# Apply the proxy-only Prowlarr port, Authelia policy, Caddy route, and Prowlarr auth mode.
+prowlarr-authelia:
+	$(MAKE) gluetun-qb
+	$(MAKE) authelia
+	ssh $(AUTHELIA_HOST) 'set -eu; config=/home/william/Documents/hosting/prowlarr/data/config.xml; test -f "$$config"; count=$$(grep -c "<AuthenticationMethod>" "$$config" || true); test "$$count" -eq 1; backup="$$config.before-authelia.$$(date -u +%Y%m%dT%H%M%SZ)"; cp -p "$$config" "$$backup"; systemctl --user stop prowlarr.service; if sed -i "s|<AuthenticationMethod>[^<]*</AuthenticationMethod>|<AuthenticationMethod>External</AuthenticationMethod>|" "$$config"; then systemctl --user start prowlarr.service; else systemctl --user start prowlarr.service; exit 1; fi; grep -q "<AuthenticationMethod>External</AuthenticationMethod>" "$$config"'
 
 authelia-env:
 	$(ANSIBLE_PLAYBOOK) ansible/playbooks/site.yml --tags authelia-env

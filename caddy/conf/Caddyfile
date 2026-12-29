@@ -175,7 +175,7 @@ vaultwarden.{$CADDY_DOMAIN} {
 
 prowlarr.{$CADDY_DOMAIN} {
 	import tls_dns
-	import authelia_proxy 192.168.0.129:9696
+	import authelia_proxy 10.89.2.1:9696
 }
 
 qb.{$CADDY_DOMAIN} {
