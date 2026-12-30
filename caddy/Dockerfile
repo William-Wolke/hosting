@@ -5,9 +5,9 @@ RUN xcaddy build \
 	--with github.com/caddy-dns/duckdns@v0.5.0 \
 	--with github.com/porech/caddy-maxmind-geolocation \
 	--with github.com/caddyserver/transform-encoder@v0.0.0-20261214190648-aa38ba9fac31 \
-	--with github.com/hslatman/caddy-crowdsec-bouncer/crowdsec@v0.15.1 \
-	--with github.com/hslatman/caddy-crowdsec-bouncer/http@v0.15.1 \
-	--with github.com/hslatman/caddy-crowdsec-bouncer/layer4@v0.15.1
+	--with github.com/hslatman/caddy-crowdsec-bouncer@v0.15.2 \
+	--with github.com/hslatman/caddy-crowdsec-bouncer@v0.15.2 \
+	--with github.com/hslatman/caddy-crowdsec-bouncer@v0.15.2
 
 FROM docker.io/library/caddy:2.11
 
