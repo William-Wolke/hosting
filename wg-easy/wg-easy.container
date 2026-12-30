@@ -8,7 +8,8 @@ ContainerName=wg-easy
 Image=ghcr.io/wg-easy/wg-easy:15
 
 Network=proxy-net.network
-PodmanArgs=--network-alias=wg-easy
+IP=10.89.2.254
+NetworkAlias=wg-easy
 
 # Expose the VPN endpoint; Caddy accesses the UI over proxy-net.
 PublishPort=51820:51820/udp
