@@ -8,7 +8,6 @@ ContainerName=gluetun_mullvad
 Image=docker.io/qmcgaw/gluetun:v3.41.4
 AddCapability=NET_ADMIN
 AddDevice=/dev/net/tun
-UserNS=keep-id
 HealthCmd=/gluetun-entrypoint healthcheck
 HealthInterval=5s
 HealthTimeout=5s
