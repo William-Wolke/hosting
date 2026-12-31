@@ -203,6 +203,12 @@ for unit in "${DISCOVERED_SERVICES[@]}"; do
     UNIQUE_SERVICES+=("$unit")
 done
 
+# Stopping Immich Postgres also stops Immich Server because the server unit
+# requires Postgres. Track the server explicitly so it is restored afterward.
+if [[ " ${UNIQUE_SERVICES[*]} " == *" immich-postgres.service "* ]]; then
+    UNIQUE_SERVICES+=("immich-server.service")
+fi
+
 # Deduplicate through associative array to preserve predictable behavior.
 declare -A seen_services=()
 SERVICES=()
