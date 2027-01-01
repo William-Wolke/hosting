@@ -26,7 +26,7 @@ publish_status() {
 
 if systemctl --user is-active --quiet gluetun.service &&
     podman healthcheck run gluetun_mullvad >/dev/null 2>&1 &&
-    probe_output=$(podman run --rm --pull=never \
+    probe_output=$(podman run --rm --pull=missing \
         --network=container:gluetun_mullvad "$curl_image" \
         --fail --silent --show-error --max-time 15 \
         https://am.i.mullvad.net/connected 2>/dev/null) &&
