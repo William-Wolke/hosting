@@ -6,7 +6,7 @@ RequiresMountsFor=/etc/goaccess
 
 [Container]
 ContainerName=goaccess
-Image=docker.io/allinurl/goaccess:latest@sha256:217d346c49e17d9f62733cad799768e615aad72678e7153ea6a19c84d901df11
+Image=docker.io/allinurl/goaccess:latest@sha256:d28eebef4af073a8b519ed3027e614fd495f15fec43d80f62ffcdc1a429f10f3
 User=1000:1000
 DropCapability=all
 NoNewPrivileges=true
